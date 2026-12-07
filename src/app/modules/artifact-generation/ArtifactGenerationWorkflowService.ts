@@ -7,7 +7,7 @@ import type { ArtifactGenerationService } from "./ArtifactGenerationService.js";
 import { artifactGenerationService } from "./ArtifactGenerationService.js";
 import { ApplicationError, ConflictError } from "../../common/errors.js";
 import { writeLog, type StructuredLogFields, type LogSeverity } from "../../common/logger.js";
-import { OpenRouterError } from "../llm/OpenRouterClient.js";
+import { GeminiError } from "../llm/GeminiClient.js";
 
 type WorkflowLogger = (severity: LogSeverity, event: string, fields?: StructuredLogFields) => void;
 
@@ -93,9 +93,9 @@ export class ArtifactGenerationWorkflowService {
                     stage,
                     errorName: error instanceof Error ? error.name : "UnknownError",
                     ...(error instanceof ApplicationError ? { errorCode: error.code } : {}),
-                    provider: error instanceof OpenRouterError ? "openrouter" : undefined,
-                    ...(error instanceof OpenRouterError && error.providerStatus !== undefined ? { providerStatus: error.providerStatus } : {}),
-                    diagnosticCode: error instanceof OpenRouterError ? error.diagnosticCode : "UNEXPECTED_ERROR",
+                    provider: error instanceof GeminiError ? "gemini" : undefined,
+                    ...(error instanceof GeminiError && error.providerStatus !== undefined ? { providerStatus: error.providerStatus } : {}),
+                    diagnosticCode: error instanceof GeminiError ? error.diagnosticCode : "UNEXPECTED_ERROR",
                 });
             }
         }

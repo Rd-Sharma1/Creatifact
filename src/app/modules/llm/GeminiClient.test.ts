@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { z } from "zod";
-import { OpenRouterClient, OpenRouterError } from "./OpenRouterClient.js";
+import { GeminiClient, GeminiError } from "./GeminiClient.js";
 
 const outputSchema = z.object({ value: z.string() });
 const noTelemetry = { record: async () => {} };
 
-describe("OpenRouterClient", () => {
+describe("GeminiClient", () => {
     it("uses Gemini Flash request semantics and Gemini env names", async () => {
         const previousApiKey = process.env.GEMINI_API_KEY;
         const previousModel = process.env.GEMINI_GENERATION_MODEL;
@@ -26,7 +26,7 @@ describe("OpenRouterClient", () => {
             );
         };
         try {
-            const result = await new OpenRouterClient(undefined, fakeFetch, 1000, noTelemetry).completeJson({
+            const result = await new GeminiClient(undefined, fakeFetch, 1000, noTelemetry).completeJson({
                 task: "generation",
                 system: "system",
                 user: "user",
@@ -71,7 +71,7 @@ describe("OpenRouterClient", () => {
             );
         };
         try {
-            const result = await new OpenRouterClient("legacy-key", fakeFetch, 1000, noTelemetry).completeJson({
+            const result = await new GeminiClient("legacy-key", fakeFetch, 1000, noTelemetry).completeJson({
                 task: "generation",
                 system: "system",
                 user: "user",
@@ -99,7 +99,7 @@ describe("OpenRouterClient", () => {
     it("surfaces provider status without exposing response body or key", async () => {
         const fakeFetch: typeof fetch = async () => new Response("private provider body", { status: 429 });
         const records: import("./AiRunTelemetry.js").AiRunRecord[] = [];
-        const client = new OpenRouterClient("secret-test-key", fakeFetch, 1000, {
+        const client = new GeminiClient("secret-test-key", fakeFetch, 1000, {
             record: async record => {
                 records.push(record);
             },
@@ -107,7 +107,7 @@ describe("OpenRouterClient", () => {
         await assert.rejects(
             client.completeJson({ task: "scope", system: "s", user: "u", maxOutputTokens: 50, schema: outputSchema }),
             error =>
-                error instanceof OpenRouterError &&
+                error instanceof GeminiError &&
                 error.providerStatus === 429 &&
                 error.diagnosticCode === "HTTP_ERROR" &&
                 error.status === 503 &&
@@ -117,8 +117,54 @@ describe("OpenRouterClient", () => {
         assert.equal(records[0]?.failureCategory, "UPSTREAM");
     });
 
+    it("retries 503 overload responses with backoff and then succeeds", async () => {
+        const statuses = [503, 503];
+        let calls = 0;
+        const fakeFetch: typeof fetch = async () => {
+            calls += 1;
+            const status = statuses.shift();
+            if (status) return new Response("overloaded", { status });
+            return new Response(
+                JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ value: "ok" }) }] } }] }),
+                { status: 200 },
+            );
+        };
+        const client = new GeminiClient("key", fakeFetch, 1000, noTelemetry, [0, 0, 0]);
+        const result = await client.completeJson({ task: "scope", system: "s", user: "u", maxOutputTokens: 50, schema: outputSchema });
+        assert.deepEqual(result, { value: "ok" });
+        assert.equal(calls, 3);
+    });
+
+    it("stops retrying 503 responses once the retry budget is exhausted", async () => {
+        let calls = 0;
+        const fakeFetch: typeof fetch = async () => {
+            calls += 1;
+            return new Response("overloaded", { status: 503 });
+        };
+        const client = new GeminiClient("key", fakeFetch, 1000, noTelemetry, [0, 0]);
+        await assert.rejects(
+            client.completeJson({ task: "scope", system: "s", user: "u", maxOutputTokens: 50, schema: outputSchema }),
+            error => error instanceof GeminiError && error.diagnosticCode === "HTTP_ERROR" && error.providerStatus === 503,
+        );
+        assert.equal(calls, 3);
+    });
+
+    it("does not retry non-503 error responses", async () => {
+        let calls = 0;
+        const fakeFetch: typeof fetch = async () => {
+            calls += 1;
+            return new Response("bad request", { status: 400 });
+        };
+        const client = new GeminiClient("key", fakeFetch, 1000, noTelemetry, [0, 0, 0]);
+        await assert.rejects(
+            client.completeJson({ task: "scope", system: "s", user: "u", maxOutputTokens: 50, schema: outputSchema }),
+            error => error instanceof GeminiError && error.providerStatus === 400,
+        );
+        assert.equal(calls, 1);
+    });
+
     it("classifies request failures and timeouts with fixed diagnostic codes", async () => {
-        const requestFailure = new OpenRouterClient(
+        const requestFailure = new GeminiClient(
             "key",
             async () => {
                 throw new Error("sensitive network detail");
@@ -135,12 +181,12 @@ describe("OpenRouterClient", () => {
                 schema: outputSchema,
             }),
             error =>
-                error instanceof OpenRouterError &&
+                error instanceof GeminiError &&
                 error.diagnosticCode === "REQUEST_FAILED" &&
                 !error.message.includes("sensitive network detail"),
         );
 
-        const timeout = new OpenRouterClient(
+        const timeout = new GeminiClient(
             "key",
             async () => {
                 throw new DOMException("sensitive timeout detail", "TimeoutError");
@@ -150,12 +196,12 @@ describe("OpenRouterClient", () => {
         );
         await assert.rejects(
             timeout.completeJson({ task: "scope", system: "s", user: "u", maxOutputTokens: 50, schema: outputSchema }),
-            error => error instanceof OpenRouterError && error.diagnosticCode === "REQUEST_TIMEOUT",
+            error => error instanceof GeminiError && error.diagnosticCode === "REQUEST_TIMEOUT",
         );
     });
 
     it("classifies malformed provider output without exposing its body", async () => {
-        const client = new OpenRouterClient(
+        const client = new GeminiClient(
             "key",
             async () => new Response("not-json", { status: 200 }),
             1000,
@@ -164,7 +210,7 @@ describe("OpenRouterClient", () => {
         await assert.rejects(
             client.completeJson({ task: "scope", system: "s", user: "u", maxOutputTokens: 50, schema: outputSchema }),
             error =>
-                error instanceof OpenRouterError &&
+                error instanceof GeminiError &&
                 error.diagnosticCode === "OUTPUT_PARSING_ERROR" &&
                 !error.message.includes("not-json"),
         );
@@ -183,7 +229,7 @@ describe("OpenRouterClient", () => {
                 { status: 200 },
             );
         try {
-            const client = new OpenRouterClient("test-key", fakeFetch, 1000, {
+            const client = new GeminiClient("test-key", fakeFetch, 1000, {
                 record: async record => {
                     records.push(record);
                 },
@@ -230,7 +276,7 @@ describe("OpenRouterClient", () => {
                 { status: 200 },
             );
         try {
-            const client = new OpenRouterClient("test-key", fakeFetch, 1000, {
+            const client = new GeminiClient("test-key", fakeFetch, 1000, {
                 record: async () => {
                     throw new Error("telemetry unavailable");
                 },
@@ -263,7 +309,7 @@ describe("OpenRouterClient", () => {
                 { status: 200 },
             );
         try {
-            const client = new OpenRouterClient("test-key", fakeFetch, 1000, {
+            const client = new GeminiClient("test-key", fakeFetch, 1000, {
                 record: async record => {
                     records.push(record);
                 },

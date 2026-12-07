@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ActivityMapEntry, ArtifactRequestScope, ResolvedArtifactIntent } from "../../../../domain/types.js";
-import { OpenRouterClient, openRouterClient } from "../../llm/OpenRouterClient.js";
+import { GeminiClient, geminiClient } from "../../llm/GeminiClient.js";
 import { sanitizeActivityForModel, sanitizeModelText } from "../../llm/ModelInputSanitizer.js";
 
 const scopeSchema = z.discriminatedUnion("type", [
@@ -29,7 +29,7 @@ export interface ArtifactIntentInterpreter {
 }
 
 export class ArtifactIntentResolver implements ArtifactIntentInterpreter {
-    constructor(private readonly client: Pick<OpenRouterClient, "completeJson"> = openRouterClient) {}
+    constructor(private readonly client: Pick<GeminiClient, "completeJson"> = geminiClient) {}
 
     async interpret(input: {
         instructions: string;

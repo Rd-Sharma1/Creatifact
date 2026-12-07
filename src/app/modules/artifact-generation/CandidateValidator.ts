@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ArtifactCandidateEvidence, ArtifactEvidenceItem, ArtifactGenerationTrace, ArtifactType, GenerationCandidateInput } from "../../../domain/types.js";
 import { DomainValidationError } from "../../common/errors.js";
-import { OpenRouterClient, openRouterClient } from "../llm/OpenRouterClient.js";
+import { GeminiClient, geminiClient } from "../llm/GeminiClient.js";
 import { sanitizeEvidenceForModel, sanitizeModelText } from "../llm/ModelInputSanitizer.js";
 
 const evaluationSchema = z.object({
@@ -19,7 +19,7 @@ export class CandidateValidationError extends DomainValidationError {
 }
 
 export class CandidateValidator {
-    constructor(private readonly client: Pick<OpenRouterClient, "completeJson"> = openRouterClient) {}
+    constructor(private readonly client: Pick<GeminiClient, "completeJson"> = geminiClient) {}
 
     async validate(input: {
         type: ArtifactType;

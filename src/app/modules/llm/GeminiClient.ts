@@ -40,11 +40,11 @@ const completionResponseSchema = z
     })
     .passthrough();
 
-export type OpenRouterDiagnosticCode = "HTTP_ERROR" | "REQUEST_TIMEOUT" | "REQUEST_FAILED" | "OUTPUT_PARSING_ERROR";
+export type GeminiDiagnosticCode = "HTTP_ERROR" | "REQUEST_TIMEOUT" | "REQUEST_FAILED" | "OUTPUT_PARSING_ERROR";
 
-export class OpenRouterError extends UpstreamProviderError {
+export class GeminiError extends UpstreamProviderError {
     constructor(
-        readonly diagnosticCode: OpenRouterDiagnosticCode,
+        readonly diagnosticCode: GeminiDiagnosticCode,
         status?: number,
         options?: ErrorOptions,
     ) {
@@ -52,7 +52,7 @@ export class OpenRouterError extends UpstreamProviderError {
     }
 }
 
-export type OpenRouterTask = "scope" | "generation";
+export type GeminiTask = "scope" | "generation";
 
 function firstConfiguredEnv(...keys: string[]): string | undefined {
     for (const key of keys) {
@@ -62,15 +62,17 @@ function firstConfiguredEnv(...keys: string[]): string | undefined {
     return undefined;
 }
 
-export class OpenRouterClient {
+export class GeminiClient {
     constructor(
         private readonly apiKey = firstConfiguredEnv("GEMINI_API_KEY", "LLM_API_KEY", "OPENROUTER_API_KEY"),
         private readonly fetcher: typeof fetch = fetch,
         private readonly timeoutMs = 45_000,
         private readonly telemetry: AiRunRecorder = aiRunTelemetry,
+        // Backoff before each retry of a 503 (model overloaded) response; its length caps the retries.
+        private readonly overloadRetryDelaysMs: readonly number[] = [1_000, 2_000, 4_000],
     ) {}
 
-    private getModel(task: OpenRouterTask): string | undefined {
+    private getModel(task: GeminiTask): string | undefined {
         const model =
             task === "scope"
                 ? firstConfiguredEnv("GEMINI_SCOPE_MODEL", "LLM_SCOPE_MODEL", "OPENROUTER_SCOPE_MODEL")
@@ -79,7 +81,7 @@ export class OpenRouterClient {
     }
 
     async completeJson<T>(input: {
-        task: OpenRouterTask;
+        task: GeminiTask;
         system: string;
         user: string;
         maxOutputTokens: number;
@@ -131,49 +133,65 @@ export class OpenRouterClient {
 
             failureCategory = "UPSTREAM";
             let response: Response;
-            try {
-                const payload = {
-                    contents: [{ role: "user", parts: [{ text: input.user }] }],
-                    ...(input.system ? { systemInstruction: { parts: [{ text: input.system }] } } : {}),
-                    generationConfig: {
-                        maxOutputTokens: input.maxOutputTokens,
-                        responseMimeType: "application/json",
-                        responseSchema: z.toJSONSchema(input.schema),
-                        thinkingConfig: { thinkingBudget: 0 },
-                    },
-                };
-                const url = new URL(
-                    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-                );
-                url.searchParams.set("key", this.apiKey);
-                response = await this.fetcher(url, {
-                    method: "POST",
-                    headers: {
-                        "content-type": "application/json",
-                    },
-                    body: JSON.stringify(payload),
-                    signal: AbortSignal.timeout(this.timeoutMs),
+            for (let overloadRetry = 0; ; overloadRetry++) {
+                try {
+                    const payload = {
+                        contents: [{ role: "user", parts: [{ text: input.user }] }],
+                        ...(input.system ? { systemInstruction: { parts: [{ text: input.system }] } } : {}),
+                        generationConfig: {
+                            maxOutputTokens: input.maxOutputTokens,
+                            responseMimeType: "application/json",
+                            responseSchema: z.toJSONSchema(input.schema),
+                            thinkingConfig: { thinkingBudget: 0 },
+                        },
+                    };
+                    const url = new URL(
+                        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+                    );
+                    url.searchParams.set("key", this.apiKey);
+                    response = await this.fetcher(url, {
+                        method: "POST",
+                        headers: {
+                            "content-type": "application/json",
+                        },
+                        body: JSON.stringify(payload),
+                        signal: AbortSignal.timeout(this.timeoutMs),
+                    });
+                } catch (error) {
+                    const diagnosticCode =
+                        error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
+                            ? "REQUEST_TIMEOUT"
+                            : "REQUEST_FAILED";
+                    throw new GeminiError(diagnosticCode, undefined, { cause: error });
+                }
+
+                const retryDelayMs = this.overloadRetryDelaysMs[overloadRetry];
+                if (response.status !== 503 || retryDelayMs === undefined) break;
+                await response.body?.cancel();
+                writeLog("warn", "ai.provider.overloaded_retry", {
+                    correlationId: input.telemetry?.correlationId,
+                    artifactRequestId: input.telemetry?.artifactRequestId,
+                    operation,
+                    model,
+                    providerStatus: response.status,
+                    overloadRetry: overloadRetry + 1,
+                    retryDelayMs,
                 });
-            } catch (error) {
-                const diagnosticCode =
-                    error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
-                        ? "REQUEST_TIMEOUT"
-                        : "REQUEST_FAILED";
-                throw new OpenRouterError(diagnosticCode, undefined, { cause: error });
+                await new Promise(resolve => setTimeout(resolve, retryDelayMs));
             }
 
-            if (!response.ok) throw new OpenRouterError("HTTP_ERROR", response.status);
+            if (!response.ok) throw new GeminiError("HTTP_ERROR", response.status);
 
             failureCategory = "OUTPUT_SCHEMA";
             let responseJson: unknown;
             try {
                 responseJson = await response.json();
             } catch (error) {
-                throw new OpenRouterError("OUTPUT_PARSING_ERROR", response.status, { cause: error });
+                throw new GeminiError("OUTPUT_PARSING_ERROR", response.status, { cause: error });
             }
 
             const parsedResponse = completionResponseSchema.safeParse(responseJson);
-            if (!parsedResponse.success) throw new OpenRouterError("OUTPUT_PARSING_ERROR", response.status);
+            if (!parsedResponse.success) throw new GeminiError("OUTPUT_PARSING_ERROR", response.status);
             const rawUsage: typeof usage = parsedResponse.data.usage ?? {
                 prompt_tokens: parsedResponse.data.usageMetadata?.promptTokenCount,
                 completion_tokens: parsedResponse.data.usageMetadata?.candidatesTokenCount,
@@ -190,18 +208,18 @@ export class OpenRouterClient {
                 })) ??
                 [];
             const content = candidates[0]?.content?.parts?.map(part => part.text ?? "").join("") ?? null;
-            if (!content) throw new OpenRouterError("OUTPUT_PARSING_ERROR", response.status);
+            if (!content) throw new GeminiError("OUTPUT_PARSING_ERROR", response.status);
 
             let output: unknown;
             try {
                 const jsonText = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
                 output = JSON.parse(jsonText);
             } catch (error) {
-                throw new OpenRouterError("OUTPUT_PARSING_ERROR", response.status, { cause: error });
+                throw new GeminiError("OUTPUT_PARSING_ERROR", response.status, { cause: error });
             }
 
             const validated = input.schema.safeParse(output);
-            if (!validated.success) throw new OpenRouterError("OUTPUT_PARSING_ERROR", response.status);
+            if (!validated.success) throw new GeminiError("OUTPUT_PARSING_ERROR", response.status);
             validationFailureCodes = input.telemetry?.validationFailureCodes?.(validated.data) ?? [];
             outcome = validationFailureCodes.length > 0 ? "REJECTED" : "SUCCEEDED";
             if (outcome === "REJECTED") failureCategory = "VALIDATION";
@@ -282,4 +300,4 @@ export class OpenRouterClient {
     }
 }
 
-export const openRouterClient = new OpenRouterClient();
+export const geminiClient = new GeminiClient();
