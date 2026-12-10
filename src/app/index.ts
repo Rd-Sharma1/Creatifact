@@ -63,6 +63,13 @@ export function createApplications(): Express {
         if (process.env.NODE_ENV === "production" && process.env.AUTH_COOKIE_SECURE !== "true") {
             missingConfiguration.push("AUTH_COOKIE_SECURE");
         }
+        // Without a signing key, or with dev mode on, /api/inngest would accept unsigned requests.
+        if (process.env.NODE_ENV === "production" && !process.env.INNGEST_SIGNING_KEY) {
+            missingConfiguration.push("INNGEST_SIGNING_KEY");
+        }
+        if (process.env.NODE_ENV === "production" && process.env.INNGEST_DEV !== undefined) {
+            missingConfiguration.push("INNGEST_DEV");
+        }
         if (missingConfiguration.length > 0) {
             throw new ConfigurationError({ variables: missingConfiguration });
         }
