@@ -43,6 +43,9 @@ describe("GeminiClient", () => {
                 | undefined;
             assert.equal(generationConfig?.responseMimeType, "application/json");
             assert.equal(generationConfig?.maxOutputTokens, 100);
+            // Gemini's responseSchema rejects standard JSON Schema ($schema, const, ...); responseJsonSchema accepts it.
+            assert.ok(generationConfig?.responseJsonSchema);
+            assert.equal("responseSchema" in (generationConfig ?? {}), false);
             assert.ok(Array.isArray((requestBody as Record<string, unknown> | undefined)?.contents));
         } finally {
             if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;

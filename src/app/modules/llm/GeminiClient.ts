@@ -141,7 +141,7 @@ export class GeminiClient {
                         generationConfig: {
                             maxOutputTokens: input.maxOutputTokens,
                             responseMimeType: "application/json",
-                            responseSchema: z.toJSONSchema(input.schema),
+                            responseJsonSchema: z.toJSONSchema(input.schema),
                             thinkingConfig: { thinkingBudget: 0 },
                         },
                     };

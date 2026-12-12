@@ -14,10 +14,10 @@ const activity: ActivityMapEntry[] = [{
     deletions: 1,
 }];
 
-function fakeClient(output: unknown, onCall?: (input: { user: string }) => void): Pick<GeminiClient, "completeJson"> {
+function fakeClient(output: unknown, onCall?: (input: { user: string; system?: string }) => void): Pick<GeminiClient, "completeJson"> {
     return {
-        async completeJson<T>(input: { schema: import("zod").ZodType<T>; user?: string }): Promise<T> {
-            if (input.user !== undefined) onCall?.({ user: input.user });
+        async completeJson<T>(input: { schema: import("zod").ZodType<T>; user?: string; system?: string }): Promise<T> {
+            if (input.user !== undefined) onCall?.({ user: input.user, ...(input.system !== undefined ? { system: input.system } : {}) });
             return input.schema.parse(output);
         },
     };
@@ -34,6 +34,17 @@ describe("ArtifactIntentResolver", () => {
         assert.equal(result.scope.type, "DATE_RANGE");
         assert.deepEqual(result.focusTerms, ["authentication", "tokens"]);
         assert.equal(result.clarification, null);
+    });
+
+    it("names every supported scope type in the prompt, because Gemini does not enforce schema constants", async () => {
+        let system = "";
+        const resolver = new ArtifactIntentResolver(fakeClient({
+            scope: { type: "TODAY" }, focusTerms: [], clarification: null,
+        }, input => { system = input.system ?? ""; }));
+        await resolver.interpret({ instructions: "Summarize my work", explicitScope: undefined, activity });
+        for (const type of ["TODAY", "YESTERDAY", "THIS_WEEK", "LAST_WEEK", "LATEST", "DATE_RANGE"]) {
+            assert.ok(system.includes(type), `system prompt must name scope type ${type}`);
+        }
     });
 
     it("preserves explicit scope even when model output differs", async () => {
