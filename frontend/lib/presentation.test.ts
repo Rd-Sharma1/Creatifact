@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ArtifactCandidate } from "./api.js";
-import { arrangeProofs, characterCount, greeting, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
+import { arrangeProofs, characterCount, defaultRepositoryId, greeting, groupByOwner, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
 
 function candidate(id: string, ordinal: number, status: ArtifactCandidate["status"]): ArtifactCandidate {
     return {
@@ -81,5 +81,33 @@ describe("proof arrangement", () => {
         assert.equal(result.others, 1);
         assert.equal(result.setAside, 1);
         assert.deepEqual(arrangeProofs(list, { approved: true, showSetAside: false, showOthers: true }).proofs.map(p => p.hidden), [false, false, true]);
+    });
+});
+
+describe("groupByOwner", () => {
+    it("groups repositories by owner in the order they arrived", () => {
+        const groups = groupByOwner([
+            { id: "1", owner: "relay-labs", name: "relay-api" },
+            { id: "2", owner: "maya", name: "notes" },
+            { id: "3", owner: "relay-labs", name: "relay-web" },
+        ]);
+        assert.deepEqual(groups.map(group => [group.owner, group.repositories.map(item => item.name)]), [
+            ["relay-labs", ["relay-api", "relay-web"]],
+            ["maya", ["notes"]],
+        ]);
+    });
+});
+
+describe("defaultRepositoryId", () => {
+    const repositories = [{ id: "a" }, { id: "b" }];
+
+    it("returns the remembered repository while it is still authorized", () => {
+        assert.equal(defaultRepositoryId(repositories, "b"), "b");
+    });
+
+    it("falls back to the first repository", () => {
+        assert.equal(defaultRepositoryId(repositories, "gone"), "a");
+        assert.equal(defaultRepositoryId(repositories, null), "a");
+        assert.equal(defaultRepositoryId([], "a"), "");
     });
 });

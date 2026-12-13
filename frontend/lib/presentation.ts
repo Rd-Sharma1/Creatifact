@@ -90,3 +90,20 @@ export function arrangeProofs(
     });
     return { proofs, setAside, others };
 }
+
+/** Repositories grouped by owner, keeping the order the API returned them in. */
+export function groupByOwner<T extends { owner: string }>(repositories: readonly T[]): Array<{ owner: string; repositories: T[] }> {
+    const groups = new Map<string, T[]>();
+    for (const repository of repositories) {
+        const group = groups.get(repository.owner);
+        if (group) group.push(repository);
+        else groups.set(repository.owner, [repository]);
+    }
+    return Array.from(groups, ([owner, items]) => ({ owner, repositories: items }));
+}
+
+/** The repository picked last time if it is still authorized, otherwise the first one. */
+export function defaultRepositoryId(repositories: readonly { id: string }[], rememberedId: string | null): string {
+    if (rememberedId && repositories.some(repository => repository.id === rememberedId)) return rememberedId;
+    return repositories[0]?.id ?? "";
+}
