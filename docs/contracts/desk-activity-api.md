@@ -1,6 +1,7 @@
-# Contract proposal — Desk activity endpoints
+# Contract — Desk activity endpoints
 
-**Status:** Proposed, awaiting approval. Nothing here is implemented.
+**Status:** Approved 2026-12-13 (D1–D3 answered, see the end). Not implemented yet.
+One question stays open (O1, how long a stretch one post may cover); it only moves two limits.
 **Date:** 2026-12-13
 **Asked for by:** the Desk UI (the redesign of the landing, dashboard and request pages).
 **Owner of the decision:** product/architecture owner (see `AGENTS.md`, "Decision Ownership").
@@ -206,31 +207,50 @@ changes an existing response, so I would rather add a separate endpoint.
 
 ---
 
-## Decisions needed before implementation
+## Decisions
 
-**D1 — How ticked moments become a request.** This is the real architectural question.
+**D1 — How ticked moments become a request: explicit selection (B). Approved.**
 
-| Option | What the client sends | Trade-off |
-| --- | --- | --- |
-| A. Date range | `scope: { type: "DATE_RANGE", from, to }` spanning the ticked days | No new write contract. Any **unticked** moment on those days is also included, so ticking stops being honest. |
-| B. Explicit selection | new scope `{ type: "CHANGE_SETS", changeSetIds: string[] }`, 1–20 ids, all from `repositoryId` | Exactly what the user ticked. It sends ChangeSet ids from the client, which `AGENTS.md` allows only outside "normal usage". |
-| C. Days + focus | `DATE_RANGE` plus the ticked headlines as instructions/focus terms | No new scope type. Still includes unticked moments; the focus is only a hint to generation. |
+The create request gains an additive scope:
 
-*Recommendation: **B**.* The ids come straight from endpoint 1, not from the user, and the
-server still validates that every id belongs to `repositoryId`. The server stays the only one
-that resolves what the ids mean (TARGET vs SUPPORTING roles are still computed server-side).
-If you want to keep "clients never send ChangeSet ids" absolute, choose **A** and Desk
-would let you tick whole **days** instead of individual moments.
+```ts
+{ type: "CHANGE_SETS", changeSetIds: string[] } // 1–200 ids, unique, all belonging to repositoryId
+```
 
-**D2 — Time zone for "day".** `ScopeResolver.getScopeDateBounds` uses the **server's** local
-time today, so `TODAY` means the server's day. Endpoint 1 accepts `timeZone`. Should
-`TODAY`, `THIS_WEEK` and the others also take the user's zone (for example an optional
-`timeZone` on the create request), so the week the dashboard shows and the week a request
-resolves are always the same week? *Recommendation: yes, as an additive optional field.*
+- **Never technical for the user.** The ids only travel between endpoint 1's response and the
+  create request. The user ticks moments by their headline and day ("Tue — Renew sessions in
+  middleware"); no id, sha or "change set" wording is shown in the composer.
+- The server validates every id against `repositoryId` (404 `NOT_FOUND` for any it cannot
+  see, so ids from other repositories are indistinguishable from missing ones) and still decides
+  TARGET vs SUPPORTING roles itself.
+- The cap is **200**, the same as `MAX_SCOPE_MATCHES`, so ticking moments is never tighter than
+  picking a date range (see O1).
+- Rejected: A (date range of the ticked days), because unticked moments on those days would be
+  included anyway; C (days plus focus terms), for the same reason.
 
-**D3 — The "routine" flag.** Keep the fixed lockfile and manifest rule above, or drop the flag
-until there is a better signal? *Recommendation: keep it. It is deterministic, cheap and easy to
-remove.*
+**D2 — Time zone: the user's. Approved.**
+
+- The create request gains an optional `timeZone` (IANA zone, validated like endpoint 1's).
+  `TODAY`, `YESTERDAY`, `THIS_WEEK`, `LAST_WEEK` and `DATE_RANGE` resolve in that zone.
+- The UI always sends the browser's zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`),
+  so the week the dashboard shows and the week a request resolves are the same week.
+- When `timeZone` is absent the current behaviour (server local time) is kept, so the change
+  is additive.
+
+**D3 — The "routine" flag: kept.** "Those are not real changes."
+
+- Endpoint 1 marks lockfile- and manifest-only moments `routine: true`, by the fixed list above.
+- Desk folds them under one "housekeeping" line per day, never ticked by default.
+- Follow-up, **not** part of this contract: whether `LATEST`, `TODAY` and the other range
+  scopes should also skip routine change sets server-side. That changes what existing scopes
+  resolve to, so it needs its own decision.
+
+**O1 — Open: how long a stretch one post may cover.** "We might want more than a week's work."
+
+Nothing above assumes a week. Endpoint 1 returns up to **31 days per call**, which is one
+month view; the UI pages back a month at a time, so a selection can span several months. The
+two limits that would move are endpoint 1's 31-day window and the 200-id cap on `CHANGE_SETS`.
+Both are constants, so this can be settled after real use without changing the contract's shape.
 
 ## Tests to add with the implementation
 
@@ -239,6 +259,10 @@ remove.*
 - Headline: multi-line messages, empty messages, the 120-character trim.
 - Routine: only lockfiles → `true`; lockfile plus source file → `false`.
 - Authorization: another user's repository → 404; no session → 401.
+- `CHANGE_SETS` scope: ids from another repository → 404; duplicates or more than 200 → 400;
+  roles are still assigned server-side.
+- `timeZone` on create: `TODAY` resolves to the user's day across a UTC midnight; absent keeps
+  today's behaviour.
 - History: cursor pagination is stable when `createdAt` ties (ordered by `createdAt desc, id desc`);
   `approvedTypes` reflects artifacts.
 - Summary: unauthorized repositories never appear.
@@ -247,6 +271,6 @@ remove.*
 
 | Endpoint | Desk change once available |
 | --- | --- |
-| 1 | The dashboard's range summary becomes the day-by-day timeline of moments; ticking feeds the composer (per D1). |
+| 1 | The compose page gains the day-by-day timeline of moments; ticking them fills the sentence ("about **4 moments** in relay-api") and sends a `CHANGE_SETS` scope (D1). |
 | 2 | The sidebar's "Recent" section returns, linking to `/dashboard/requests/:id`. |
 | 3 | Commit counts beside each repository in the sidebar. |

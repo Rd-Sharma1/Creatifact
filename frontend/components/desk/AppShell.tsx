@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { logout, type AuthorizedRepository, type CurrentUser } from "@/lib/api";
+import { groupByOwner } from "@/lib/presentation";
 
 type AppShellProps = {
     user: CurrentUser | null;
@@ -21,6 +22,7 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
     const router = useRouter();
     const [signingOut, setSigningOut] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const groups = groupByOwner(repositories);
 
     async function signOut() {
         setSigningOut(true);
@@ -47,16 +49,25 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
                     {current === "proofs" && <span className="dk-side-item dk-static" aria-current="page">Proofs</span>}
                 </nav>
 
-                <p className="dk-side-label" id="repositories-label">Repositories</p>
-                <div role={onSelectRepository ? "radiogroup" : undefined} aria-labelledby="repositories-label">
-                    {repositories.map(repository => onSelectRepository ? (
-                        <button key={repository.id} type="button" role="radio" aria-checked={repository.id === selectedRepositoryId}
-                            className="dk-side-item m-press" title={`${repository.owner}/${repository.name}`} onClick={() => onSelectRepository(repository.id)}>
-                            <span className="dk-truncate"><span className="dk-side-owner">{repository.owner}/</span>{repository.name}</span>
-                        </button>
-                    ) : (
-                        <div key={repository.id} className="dk-side-item dk-static" title={`${repository.owner}/${repository.name}`}>
-                            <span className="dk-truncate"><span className="dk-side-owner">{repository.owner}/</span>{repository.name}</span>
+                <p className="dk-side-label" id="repositories-label">
+                    Repositories
+                    {groups.length === 1 && <span className="dk-side-owner-label">{groups[0].owner}</span>}
+                </p>
+                {/* Owners head their own group, so names read without a repeated "owner/" prefix. */}
+                <div className="dk-side-repos" role={onSelectRepository ? "radiogroup" : undefined} aria-labelledby="repositories-label">
+                    {groups.map(group => (
+                        <div key={group.owner} role="group" aria-label={group.owner}>
+                            {groups.length > 1 && <p className="dk-side-group">{group.owner}</p>}
+                            {group.repositories.map(repository => onSelectRepository ? (
+                                <button key={repository.id} type="button" role="radio" aria-checked={repository.id === selectedRepositoryId}
+                                    className="dk-side-item m-press" title={`${repository.owner}/${repository.name}`} onClick={() => onSelectRepository(repository.id)}>
+                                    <span className="dk-truncate">{repository.name}</span>
+                                </button>
+                            ) : (
+                                <div key={repository.id} className="dk-side-item dk-static" title={`${repository.owner}/${repository.name}`}>
+                                    <span className="dk-truncate">{repository.name}</span>
+                                </div>
+                            ))}
                         </div>
                     ))}
                     {repositories.length === 0 && <p className="dk-side-item dk-static dk-mute">None connected yet</p>}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
     ApiClientError,
@@ -13,9 +13,10 @@ import {
     type CurrentUser,
 } from "@/lib/api";
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
-import { greeting, roman, scopePhrase } from "@/lib/presentation";
+import { defaultRepositoryId, greeting, roman, scopePhrase } from "@/lib/presentation";
 import { AppShell } from "@/components/desk/AppShell";
 import { Swap } from "@/components/desk/motion";
+import { Picker } from "@/components/desk/Picker";
 
 type PageState = "loading" | "ready" | "error";
 type ScopeChoice = ArtifactRequestScope["type"];
@@ -30,10 +31,16 @@ const scopeChoices: Array<{ value: ScopeChoice; label: string }> = [
 ];
 
 const steps = [
-    ["Reads the change sets", "Every push in that range, with its commits and diffs."],
-    ["Sets three proofs", "Per format, each claim footnoted to the change it came from."],
+    ["Reads the work", "Every push in that range, with its commits and diffs."],
+    ["Sets three proofs", "Each claim footnoted to the change it came from."],
     ["Waits for you", "Edit, set aside or sign one off. Nothing posts on its own."],
 ] as const;
+
+const REMEMBERED_REPOSITORY = "creatifact:repository";
+
+function rememberedRepository(): string | null {
+    try { return window.localStorage.getItem(REMEMBERED_REPOSITORY); } catch { return null; }
+}
 
 function todayInputValue(): string {
     const date = new Date();
@@ -66,7 +73,7 @@ export default function ComposePage() {
             const workspace = await initializeWorkspace();
             setUser(workspace.user);
             setRepositories(workspace.repositories);
-            setRepositoryId(current => current || workspace.repositories[0]?.id || "");
+            setRepositoryId(current => current || defaultRepositoryId(workspace.repositories, rememberedRepository()));
             setState("ready");
         } catch (reason) {
             if (reason instanceof AuthenticationRequiredError || (reason instanceof ApiClientError && reason.status === 401)) {
@@ -86,6 +93,20 @@ export default function ComposePage() {
         ? (rangeValid ? scopePhrase({ type: "DATE_RANGE", from, to }) : "these dates")
         : scopeChoices.find(choice => choice.value === scope)!.label;
     const ready = Boolean(repository) && artifactTypes.length > 0 && rangeValid;
+
+    function chooseRepository(id: string) {
+        setRepositoryId(id);
+        try { window.localStorage.setItem(REMEMBERED_REPOSITORY, id); } catch { /* storage unavailable: nothing to remember */ }
+    }
+
+    // The note grows with its text instead of scrolling inside a box.
+    const noteRef = useRef<HTMLTextAreaElement>(null);
+    useLayoutEffect(() => {
+        const note = noteRef.current;
+        if (!note) return;
+        note.style.height = "auto";
+        note.style.height = `${note.scrollHeight}px`;
+    }, [instructions, state]);
 
     function toggleType(type: ArtifactType) {
         setArtifactTypes(current => current.includes(type) ? current.filter(item => item !== type) : [...current, type]);
@@ -125,7 +146,7 @@ export default function ComposePage() {
     }
 
     return (
-        <AppShell user={user} repositories={repositories} current="compose" selectedRepositoryId={repositoryId} onSelectRepository={setRepositoryId}
+        <AppShell user={user} repositories={repositories} current="compose" selectedRepositoryId={repositoryId} onSelectRepository={chooseRepository}
             crumbs={<b>Compose</b>} end={repository ? <span className="dk-mono">{repository.owner}/{repository.name}</span> : undefined}>
             {state === "loading" && <p className="dk-loading" role="status">Opening your workspace…</p>}
 
@@ -150,64 +171,57 @@ export default function ComposePage() {
             )}
 
             {state === "ready" && user && repository && (
-                <div className="dk-week m-fade">
-                    <div>
-                        <p className="dk-kicker">{now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</p>
-                        <h1 className="dk-h2">{greeting(now.getHours())}, {user.githubName}.</h1>
-                        <p className="dk-standfirst">Say what you want to share. Creatifact reads the change sets in that range and drafts proofs you can sign.</p>
+                <div className="dk-desk m-fade">
+                    <p className="dk-kicker">{now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</p>
+                    <h1 className="dk-h2">{greeting(now.getHours())}, {user.githubName}.</h1>
+                    <p className="dk-standfirst">Say what you want to share. Creatifact reads what you pushed and drafts proofs you can sign.</p>
 
-                        <form className="dk-compose" onSubmit={submit} aria-label="New request">
-                            <p className="dk-kicker">Compose</p>
-                            <p className="dk-sentence">
-                                Write{" "}
-                                <button type="button" className="dk-slot" aria-pressed={artifactTypes.includes("X_POST")} onClick={() => toggleType("X_POST")}>an X post</button>
-                                {" "}and{" "}
-                                <button type="button" className="dk-slot" aria-pressed={artifactTypes.includes("LINKEDIN_POST")} onClick={() => toggleType("LINKEDIN_POST")}>a LinkedIn post</button>
-                                {" "}about{" "}
-                                <span className="dk-pick">
-                                    {scopeLabel}
-                                    <select aria-label="Time range" value={scope} onChange={event => setScope(event.target.value as ScopeChoice)}>
-                                        {scopeChoices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-                                    </select>
-                                </span>
-                                {" "}in{" "}
-                                <span className="dk-pick">
-                                    {repository.name}
-                                    <select aria-label="Repository" value={repositoryId} onChange={event => setRepositoryId(event.target.value)}>
-                                        {repositories.map(item => <option key={item.id} value={item.id}>{item.owner}/{item.name}</option>)}
-                                    </select>
-                                </span>.
-                            </p>
+                    <form className="dk-compose" onSubmit={submit} aria-label="New request">
+                        <div className="dk-sentence">
+                            Write{" "}
+                            <button type="button" className="dk-slot" aria-pressed={artifactTypes.includes("X_POST")} onClick={() => toggleType("X_POST")}>an X post</button>
+                            {" "}and{" "}
+                            <button type="button" className="dk-slot" aria-pressed={artifactTypes.includes("LINKEDIN_POST")} onClick={() => toggleType("LINKEDIN_POST")}>a LinkedIn post</button>
+                            {" "}about{" "}
+                            <Picker label="Time range" value={scope} onChange={value => setScope(value as ScopeChoice)}
+                                options={scopeChoices.map(choice => ({ value: choice.value, label: choice.label }))}>
+                                {scopeLabel}
+                            </Picker>
+                            {" "}in{" "}
+                            <Picker label="Repository" value={repositoryId} onChange={chooseRepository} searchPlaceholder="Find a repository"
+                                options={repositories.map(item => ({ value: item.id, label: item.name, group: item.owner }))}>
+                                {repository.name}
+                            </Picker>.
+                        </div>
 
-                            {scope === "DATE_RANGE" && (
+                        <div className="m-collapse" data-hidden={scope !== "DATE_RANGE" || undefined} inert={scope !== "DATE_RANGE"}>
+                            <div>
                                 <div className="dk-range">
-                                    <label>From<input className="dk-field" type="date" required value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} /></label>
-                                    <label>To<input className="dk-field" type="date" required value={to} min={from || undefined} onChange={event => setTo(event.target.value)} /></label>
+                                    <label>From<input className="dk-field" type="date" required={scope === "DATE_RANGE"} value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} /></label>
+                                    <span className="dk-range-dash" aria-hidden="true">–</span>
+                                    <label>To<input className="dk-field" type="date" required={scope === "DATE_RANGE"} value={to} min={from || undefined} onChange={event => setTo(event.target.value)} /></label>
                                 </div>
-                            )}
-
-                            <textarea className="dk-note" rows={3} value={instructions} onChange={event => setInstructions(event.target.value)}
-                                placeholder="Anything to emphasise? For example: the authentication trade-off. (optional)" aria-label="Note for the drafts" />
-
-                            {error && <p role="alert" className="dk-alert">{error}</p>}
-
-                            <div className="dk-compose-foot">
-                                <button type="submit" className="dk-btn dk-btn-primary dk-btn-lg m-press" disabled={!ready || submitting}>
-                                    <Swap k={submitting ? "busy" : "idle"}>{submitting ? "Starting the draft…" : "Draft the proofs"}</Swap>
-                                </button>
-                                <p className="dk-fine">{artifactTypes.length === 0 ? "Pick at least one format." : "Nothing posts until you sign off."}</p>
                             </div>
-                        </form>
-                    </div>
+                        </div>
 
-                    <aside className="dk-aside" aria-label="What happens next">
-                        <p className="dk-kicker">What happens next</p>
-                        <ol className="dk-steps">
-                            {steps.map(([title, body], index) => (
-                                <li key={title}><span className="dk-roman">{roman(index + 1)}.</span><div><b>{title}</b><p>{body}</p></div></li>
-                            ))}
-                        </ol>
-                    </aside>
+                        <textarea ref={noteRef} className="dk-note" rows={1} value={instructions} onChange={event => setInstructions(event.target.value)}
+                            placeholder="Anything to emphasise? The authentication trade-off, say." aria-label="A note for the drafts (optional)" />
+
+                        {error && <p role="alert" className="dk-alert m-fade">{error}</p>}
+
+                        <div className="dk-compose-foot">
+                            <button type="submit" className="dk-btn dk-btn-primary dk-btn-lg m-press" disabled={!ready || submitting}>
+                                <Swap k={submitting ? "busy" : "idle"}>{submitting ? "Starting the draft…" : "Draft the proofs"}</Swap>
+                            </button>
+                            <p className="dk-fine">{artifactTypes.length === 0 ? "Pick at least one format." : "Nothing posts until you sign off."}</p>
+                        </div>
+                    </form>
+
+                    <ol className="dk-next" aria-label="What happens next">
+                        {steps.map(([title, body], index) => (
+                            <li key={title}><span className="dk-roman">{roman(index + 1)}.</span><b>{title}</b><p>{body}</p></li>
+                        ))}
+                    </ol>
                 </div>
             )}
         </AppShell>
