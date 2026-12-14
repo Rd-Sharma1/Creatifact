@@ -14,6 +14,7 @@ import {
     user,
     user_repository,
 } from "../schema.js";
+import type { ArtifactType, ChangeSetChange, ChangeSetCommit } from "../../domain/types.js";
 
 type TestDb = ReturnType<typeof createTestDatabase>["db"];
 let githubIdSequence = BigInt(`0x${randomBytes(7).toString("hex")}`);
@@ -55,16 +56,33 @@ export class IntegrationFixture {
         await this.database.insert(user_repository).values({ userId, repositoryId });
     }
 
-    async createRequest(repositoryId: string, status: "PENDING" | "GENERATING" | "COMPLETED" | "FAILED" = "COMPLETED") {
+    async createRequest(
+        repositoryId: string,
+        status: "PENDING" | "GENERATING" | "COMPLETED" | "FAILED" = "COMPLETED",
+        options: { createdAt?: Date; artifactTypes?: ArtifactType[] } = {},
+    ) {
         const [created] = await this.database.insert(artifactRequestTable).values({
             repositoryId,
             status,
             instructions: "Synthetic integration-test request",
             scope: { type: "LATEST" },
+            ...(options.createdAt ? { createdAt: options.createdAt } : {}),
         }).returning({ id: artifactRequestTable.id });
         if (!created) throw new Error("Test ArtifactRequest insert returned no ID");
         this.requestIds.push(created.id);
+        if (options.artifactTypes?.length) {
+            await this.database.insert(artifactRequestTypeTable)
+                .values(options.artifactTypes.map(type => ({ artifactRequestId: created.id, type })));
+        }
         return created.id;
+    }
+
+    async linkChangeSet(artifactRequestId: string, changeSetId: string, role: "TARGET" | "SUPPORTING" = "TARGET"): Promise<void> {
+        await this.database.insert(artifactRequestChangeSetTable).values({ artifactRequestId, changeSetId, role });
+    }
+
+    async createArtifact(artifactRequestId: string, type: ArtifactType = "X_POST"): Promise<void> {
+        await this.database.insert(artifactTable).values({ artifactRequestId, type, content: "Synthetic final artifact." });
     }
 
     async createCandidate(artifactRequestId: string, type: "X_POST" | "LINKEDIN_POST" = "X_POST") {
@@ -81,14 +99,19 @@ export class IntegrationFixture {
         return created.id;
     }
 
-    async createChangeSet(repositoryId: string, basehead: string) {
+    async createChangeSet(
+        repositoryId: string,
+        basehead: string,
+        options: { createdAt?: Date; commits?: ChangeSetCommit[]; changes?: ChangeSetChange[] } = {},
+    ) {
         const [created] = await this.database.insert(changeSetTable).values({
             repositoryId,
             base: "base-sha",
             head: "head-sha",
             basehead,
-            changes: [],
-            commits: [],
+            changes: options.changes ?? [],
+            commits: options.commits ?? [],
+            ...(options.createdAt ? { createdAt: options.createdAt } : {}),
         }).returning({ id: changeSetTable.id });
         if (!created) throw new Error("Test ChangeSet insert returned no ID");
         this.changeSetIds.push(created.id);

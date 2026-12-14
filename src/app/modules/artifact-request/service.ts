@@ -1,10 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../../../db/index.js";
 import {
     artifactGenerationOutboxTable,
     artifactRequestChangeSetTable,
     artifactRequestTable,
     artifactRequestTypeTable,
+    changeSetTable,
     repository,
 } from "../../../db/schema.js";
 import type { ArtifactRequest, ArtifactRequestScope, ChangeSetRole } from "../../../domain/types.js";
@@ -19,6 +20,7 @@ import type { ArtifactRequestCreateInput } from "./schema.js";
 
 export type CreateArtifactRequestResult =
     | { kind: "repository-not-found" }
+    | { kind: "change-sets-not-found" }
     | { kind: "empty-scope" }
     | { kind: "clarification-required"; clarification: string }
     | {
@@ -29,6 +31,17 @@ export type CreateArtifactRequestResult =
           targetChangeSetIds: string[];
           supportingChangeSetIds: string[];
       };
+
+/** Selected moments must all belong to the repository; ids from elsewhere look the same as missing ones. */
+export async function allChangeSetsBelongTo(repositoryId: string, changeSetIds: string[], database: typeof db = db): Promise<boolean> {
+    const unique = [...new Set(changeSetIds)];
+    if (unique.length === 0) return false;
+    const owned = await database
+        .select({ id: changeSetTable.id })
+        .from(changeSetTable)
+        .where(and(eq(changeSetTable.repositoryId, repositoryId), inArray(changeSetTable.id, unique)));
+    return owned.length === unique.length;
+}
 
 export async function createArtifactRequest(
     input: ArtifactRequestCreateInput,
@@ -46,6 +59,10 @@ export async function createArtifactRequest(
 
     if (!existingRepository) return { kind: "repository-not-found" };
 
+    if (input.scope?.type === "CHANGE_SETS" && !await allChangeSetsBelongTo(existingRepository.id, input.scope.changeSetIds)) {
+        return { kind: "change-sets-not-found" };
+    }
+
     const activity = await (dependencies.activityMap ?? activityMapRepository).recent(existingRepository.id);
     const intent = await (dependencies.intentResolver ?? artifactIntentResolver).interpret({
         instructions: input.instructions ?? "",
@@ -61,6 +78,7 @@ export async function createArtifactRequest(
         repositoryId: existingRepository.id,
         scope: intent.scope,
         focusTerms: intent.focusTerms,
+        ...(input.timeZone ? { timeZone: input.timeZone } : {}),
     });
     const targetChangeSets = resolvedChangeSets.filter(item => item.role === "TARGET");
     if (targetChangeSets.length === 0) return { kind: "empty-scope" };

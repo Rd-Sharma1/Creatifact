@@ -16,7 +16,8 @@ export type ArtifactRequestScope =
     | { type: "THIS_WEEK" }
     | { type: "LAST_WEEK" }
     | { type: "LATEST" }
-    | { type: "DATE_RANGE"; from: string; to: string };
+    | { type: "DATE_RANGE"; from: string; to: string }
+    | { type: "CHANGE_SETS"; changeSetIds: string[] };
 
 export type Repository = {
     id: string;

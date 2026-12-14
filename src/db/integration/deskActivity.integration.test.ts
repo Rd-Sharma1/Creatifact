@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import { zonedDayBounds } from "../../app/common/timeZone.js";
+import { listArtifactRequestHistory, decodeHistoryCursor } from "../../app/modules/artifact-request/ArtifactRequestHistoryService.js";
+import { allChangeSetsBelongTo } from "../../app/modules/artifact-request/service.js";
+import { RepositoryActivityReader } from "../../app/modules/repository/activity/RepositoryActivityReader.js";
+import { buildRepositoryActivity } from "../../app/modules/repository/activity/RepositoryActivityService.js";
+import type { ChangeSetChange, ChangeSetCommit } from "../../domain/types.js";
+import { artifactRequestTable } from "../schema.js";
+import { createTestDatabase } from "../testDatabase.js";
+import { IntegrationFixture } from "./fixtures.js";
+
+const testDatabase = createTestDatabase();
+const database = testDatabase.db;
+
+function commit(message: string, timestamp: string): ChangeSetCommit {
+    return { sha: randomUUID().replaceAll("-", ""), message, author: { name: null, username: null }, timestamp, url: "https://example.invalid" };
+}
+
+function change(filename: string, additions: number, deletions: number): ChangeSetChange {
+    return { filename, previousFilename: null, status: "modified", additions, deletions, changes: additions + deletions, patch: "@@ synthetic @@" };
+}
+
+describe("Desk activity endpoints (PostgreSQL)", () => {
+    before(async () => {
+        await database.execute(sql`select 1`);
+    });
+
+    after(async () => {
+        await testDatabase.close();
+    });
+
+    it("reads a repository's ChangeSets inside zoned day bounds and groups them by the user's day", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const repositoryId = await fixture.createRepository();
+        const lateUtc = await fixture.createChangeSet(repositoryId, `${randomUUID()}...a`, {
+            createdAt: new Date("2026-03-02T20:00:00Z"),
+            commits: [commit("Older work", "2026-03-02T19:00:00Z"), commit("Renew sessions\n\nbody", "2026-03-02T19:30:00Z")],
+            changes: [change("src/session.ts", 3, 1), change("package-lock.json", 10, 0)],
+        });
+        const midday = await fixture.createChangeSet(repositoryId, `${randomUUID()}...b`, {
+            createdAt: new Date("2026-03-03T10:00:00Z"),
+            commits: [commit("Bump lockfile", "2026-03-03T09:59:00Z")],
+            changes: [change("package-lock.json", 4, 4)],
+        });
+        await fixture.createChangeSet(repositoryId, `${randomUUID()}...c`, { createdAt: new Date("2026-03-10T10:00:00Z") });
+
+        const reader = new RepositoryActivityReader(database);
+        const range = { from: "2026-03-02", to: "2026-03-03", timeZone: "Asia/Kolkata" };
+        const rows = await reader.changeSets(repositoryId, zonedDayBounds(range.from, range.to, range.timeZone));
+
+        assert.deepEqual(rows.map(row => row.id), [midday, lateUtc]);
+        const late = rows[1]!;
+        assert.deepEqual(late.createdAt, new Date("2026-03-02T20:00:00Z"));
+        assert.deepEqual(late.filenames, ["src/session.ts", "package-lock.json"]);
+        assert.equal(late.additions, 13);
+        assert.equal(late.deletions, 1);
+        assert.deepEqual(late.commits.map(item => item.message), ["Older work", "Renew sessions\n\nbody"]);
+
+        const found = await reader.repository(repositoryId);
+        assert.ok(found);
+        const activity = buildRepositoryActivity(found, range, rows);
+        // 20:00 UTC on the 2nd is 01:30 on the 3rd in Kolkata.
+        assert.deepEqual(activity.days.map(day => [day.date, day.moments.map(moment => moment.changeSetId)]), [
+            ["2026-03-02", []],
+            ["2026-03-03", [lateUtc, midday]],
+        ]);
+        assert.equal(activity.days[1]!.moments[0]!.headline, "Renew sessions");
+        assert.equal(activity.days[1]!.moments[0]!.routine, false);
+        assert.equal(activity.days[1]!.moments[1]!.routine, true);
+        assert.deepEqual(activity.totals, { moments: 2, commits: 3, additions: 17, deletions: 5 });
+    });
+
+    it("summarizes only the user's authorized repositories, with zero rows for quiet ones", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const userId = await fixture.createUser();
+        const active = await fixture.createRepository();
+        const quiet = await fixture.createRepository();
+        const hidden = await fixture.createRepository();
+        await fixture.grantRepository(userId, active);
+        await fixture.grantRepository(userId, quiet);
+        await fixture.createChangeSet(active, `${randomUUID()}...a`, {
+            createdAt: new Date("2026-03-02T08:00:00Z"),
+            commits: [commit("One", "2026-03-02T08:00:00Z"), commit("Two", "2026-03-02T08:00:00Z")],
+        });
+        await fixture.createChangeSet(active, `${randomUUID()}...b`, {
+            createdAt: new Date("2026-03-03T08:00:00Z"),
+            commits: [commit("Three", "2026-03-03T08:00:00Z")],
+        });
+        await fixture.createChangeSet(active, `${randomUUID()}...c`, { createdAt: new Date("2026-04-01T08:00:00Z") });
+        await fixture.createChangeSet(hidden, `${randomUUID()}...d`, { createdAt: new Date("2026-03-02T08:00:00Z") });
+
+        const summary = await new RepositoryActivityReader(database).summary(userId, zonedDayBounds("2026-03-01", "2026-03-31", "UTC"));
+
+        assert.deepEqual(summary.map(item => item.id).sort(), [active, quiet].sort());
+        const activeRow = summary.find(item => item.id === active);
+        assert.equal(activeRow?.moments, 2);
+        assert.equal(activeRow?.commits, 3);
+        assert.deepEqual(activeRow?.lastActivityAt, new Date("2026-03-03T08:00:00Z"));
+        const quietRow = summary.find(item => item.id === quiet);
+        assert.deepEqual({ moments: quietRow?.moments, commits: quietRow?.commits, lastActivityAt: quietRow?.lastActivityAt }, {
+            moments: 0,
+            commits: 0,
+            lastActivityAt: null,
+        });
+    });
+
+    it("pages the user's requests newest first with stable ties, and hides other repositories", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const userId = await fixture.createUser();
+        const visible = await fixture.createRepository();
+        const other = await fixture.createRepository();
+        await fixture.grantRepository(userId, visible);
+
+        const tie = new Date("2026-04-01T12:00:00Z");
+        const tiedA = await fixture.createRequest(visible, "COMPLETED", { createdAt: tie });
+        const tiedB = await fixture.createRequest(visible, "COMPLETED", { createdAt: tie });
+        const micro = await fixture.createRequest(visible, "COMPLETED", { createdAt: tie });
+        // Microseconds that a JavaScript Date cannot hold; the cursor must still page past them correctly.
+        await database.update(artifactRequestTable)
+            .set({ createdAt: sql`'2026-04-01 12:00:00.000123'::timestamp` })
+            .where(eq(artifactRequestTable.id, micro));
+        const newest = await fixture.createRequest(visible, "FAILED", { createdAt: new Date("2026-04-02T12:00:00Z") });
+        await fixture.createRequest(other, "COMPLETED", { createdAt: new Date("2026-04-03T12:00:00Z") });
+
+        const seen: string[] = [];
+        let cursor: string | null = null;
+        do {
+            const page: Awaited<ReturnType<typeof listArtifactRequestHistory>> = await listArtifactRequestHistory(
+                userId,
+                { limit: 1, cursor: cursor ? decodeHistoryCursor(cursor) : null },
+                database,
+            );
+            assert.ok(page.items.length <= 1);
+            seen.push(...page.items.map(item => item.id));
+            cursor = page.nextCursor;
+        } while (cursor && seen.length < 10);
+
+        assert.deepEqual(seen, [newest, micro, ...[tiedA, tiedB].sort().reverse()]);
+    });
+
+    it("reports requested types, approved types and the newest TARGET headline", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const userId = await fixture.createUser();
+        const repositoryId = await fixture.createRepository();
+        await fixture.grantRepository(userId, repositoryId);
+        const requestId = await fixture.createRequest(repositoryId, "COMPLETED", { artifactTypes: ["LINKEDIN_POST", "X_POST"] });
+        const bare = await fixture.createRequest(repositoryId, "PENDING", { createdAt: new Date("2000-01-01T00:00:00Z") });
+        const olderTarget = await fixture.createChangeSet(repositoryId, `${randomUUID()}...a`, {
+            createdAt: new Date("2026-03-01T08:00:00Z"),
+            commits: [commit("Older target", "2026-03-01T08:00:00Z")],
+        });
+        const newerTarget = await fixture.createChangeSet(repositoryId, `${randomUUID()}...b`, {
+            createdAt: new Date("2026-03-02T08:00:00Z"),
+            commits: [commit("Replace fixed-window limiter", "2026-03-02T08:00:00Z")],
+        });
+        const supporting = await fixture.createChangeSet(repositoryId, `${randomUUID()}...c`, {
+            createdAt: new Date("2026-03-05T08:00:00Z"),
+            commits: [commit("Supporting only", "2026-03-05T08:00:00Z")],
+        });
+        await fixture.linkChangeSet(requestId, olderTarget);
+        await fixture.linkChangeSet(requestId, newerTarget);
+        await fixture.linkChangeSet(requestId, supporting, "SUPPORTING");
+        await fixture.createArtifact(requestId, "X_POST");
+
+        const { items, nextCursor } = await listArtifactRequestHistory(userId, { limit: 20, cursor: null }, database);
+
+        assert.equal(nextCursor, null);
+        assert.deepEqual(items.map(item => item.id), [requestId, bare]);
+        const [first, second] = items;
+        assert.deepEqual(first?.repository.id, repositoryId);
+        assert.deepEqual(first?.artifactTypes, ["X_POST", "LINKEDIN_POST"]);
+        assert.deepEqual(first?.approvedTypes, ["X_POST"]);
+        assert.equal(first?.headline, "Replace fixed-window limiter");
+        assert.equal(first?.status, "COMPLETED");
+        assert.deepEqual(first?.scope, { type: "LATEST" });
+        assert.deepEqual({ approved: second?.approvedTypes, headline: second?.headline }, { approved: [], headline: null });
+    });
+
+    it("accepts selected ChangeSets only when every id belongs to the repository", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const repositoryId = await fixture.createRepository();
+        const otherRepositoryId = await fixture.createRepository();
+        const own = await fixture.createChangeSet(repositoryId, `${randomUUID()}...a`);
+        const ownToo = await fixture.createChangeSet(repositoryId, `${randomUUID()}...b`);
+        const foreign = await fixture.createChangeSet(otherRepositoryId, `${randomUUID()}...c`);
+
+        assert.equal(await allChangeSetsBelongTo(repositoryId, [own, ownToo], database), true);
+        assert.equal(await allChangeSetsBelongTo(repositoryId, [own, foreign], database), false);
+        assert.equal(await allChangeSetsBelongTo(repositoryId, [own, randomUUID()], database), false);
+        assert.equal(await allChangeSetsBelongTo(repositoryId, [], database), false);
+    });
+});

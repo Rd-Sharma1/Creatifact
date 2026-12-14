@@ -37,11 +37,12 @@ export interface WorkHistoryRetrieverContract {
         repositoryId: string;
         scope: ArtifactRequestScope;
         focusTerms: string[];
+        timeZone?: string;
     }): Promise<ArtifactGenerationChangeSet[]>;
 }
 
 export interface ScopeMatchReader {
-    resolve(repositoryId: string, scope: ArtifactRequestScope): Promise<ScopedChangeSet[]>;
+    resolve(repositoryId: string, scope: ArtifactRequestScope, now?: Date, timeZone?: string): Promise<ScopedChangeSet[]>;
 }
 
 export class WorkHistoryRetriever implements WorkHistoryRetrieverContract {
@@ -51,9 +52,9 @@ export class WorkHistoryRetriever implements WorkHistoryRetrieverContract {
         private readonly changeSets: FullChangeSetReader = new DrizzleFullChangeSetReader(),
     ) {}
 
-    async resolve(input: { repositoryId: string; scope: ArtifactRequestScope; focusTerms: string[] }): Promise<ArtifactGenerationChangeSet[]> {
+    async resolve(input: { repositoryId: string; scope: ArtifactRequestScope; focusTerms: string[]; timeZone?: string }): Promise<ArtifactGenerationChangeSet[]> {
         const [scopeMatches, activity] = await Promise.all([
-            this.scopes.resolve(input.repositoryId, input.scope),
+            this.scopes.resolve(input.repositoryId, input.scope, new Date(), input.timeZone),
             this.activityMap.recent(input.repositoryId),
         ]);
         const scopeIds = new Set(scopeMatches.map(match => match.id));
