@@ -1,6 +1,6 @@
 # Contract — Desk activity endpoints
 
-**Status:** Approved 2026-12-13 (D1–D3 answered, see the end). Implemented 2026-12-14 on `feat/desk-activity-api`.
+**Status:** Approved 2026-12-13 (D1–D3 answered, see the end). Not implemented yet.
 One question stays open (O1, how long a stretch one post may cover); it only moves two limits.
 **Date:** 2026-12-13
 **Asked for by:** the Desk UI (the redesign of the landing, dashboard and request pages).
