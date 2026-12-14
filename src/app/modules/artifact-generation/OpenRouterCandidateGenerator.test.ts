@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { z } from "zod";
 import type { ArtifactGenerationContext, GenerationCandidateInput } from "../../../domain/types.js";
-import type { OpenRouterClient } from "../llm/OpenRouterClient.js";
+import type { GeminiClient } from "../llm/GeminiClient.js";
 import type { CandidateValidator } from "./CandidateValidator.js";
 import { OpenRouterCandidateGenerator } from "./OpenRouterCandidateGenerator.js";
 
@@ -25,7 +25,7 @@ type CapturedPrompt = {
     promptVersion?: string;
 };
 
-function modelClient(candidates: GenerationCandidateInput[], onCall?: (input: CapturedPrompt) => void): Pick<OpenRouterClient, "completeJson"> {
+function modelClient(candidates: GenerationCandidateInput[], onCall?: (input: CapturedPrompt) => void): Pick<GeminiClient, "completeJson"> {
     return {
         async completeJson<T>(input: {
             schema: import("zod").ZodType<T>;

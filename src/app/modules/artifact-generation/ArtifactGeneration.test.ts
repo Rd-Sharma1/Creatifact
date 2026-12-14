@@ -98,7 +98,8 @@ describe("Artifact generation domain boundary", () => {
         const contextService = { build: async () => context };
         const service = new ArtifactGenerationService(contextService, new ArtifactGeneratorRegistry(generators));
 
-        const results = await service.generate("request-id");
+        const results = [];
+        for (const type of context.requestedArtifactTypes) results.push(await service.generateType(context, type));
 
         assert.deepEqual(generated, ["X_POST", "LINKEDIN_POST"]);
         assert.deepEqual(results, [
