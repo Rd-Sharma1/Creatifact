@@ -1,0 +1,2 @@
+ALTER TABLE "artifact_requests" ADD COLUMN "generation_retry_attempts" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "artifact_requests" ADD COLUMN "generation_retry_exhausted_at" timestamp;

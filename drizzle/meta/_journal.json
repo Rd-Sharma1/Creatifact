@@ -64,6 +64,13 @@
       "when": 1792579491574,
       "tag": "0008_flat_wrecker",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796651394381,
+      "tag": "0009_careless_goblin_queen",
+      "breakpoints": true
     }
   ]
 }

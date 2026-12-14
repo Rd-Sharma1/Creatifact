@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ArtifactGenerationContext, ArtifactGenerationTrace, ArtifactType, GeneratedArtifactCandidates, GenerationCandidateInput } from "../../../domain/types.js";
-import { OpenRouterClient, openRouterClient } from "../llm/OpenRouterClient.js";
+import { GeminiClient, geminiClient } from "../llm/GeminiClient.js";
 import { sanitizeEvidenceForModel, sanitizeModelText } from "../llm/ModelInputSanitizer.js";
 import { CandidateValidationError, CandidateValidator, candidateValidator } from "./CandidateValidator.js";
 import { aiRunTelemetry } from "../llm/AiRunTelemetry.js";
@@ -22,7 +22,7 @@ const candidatesSchema = z.object({ candidates: z.array(candidateSchema).min(1).
 export class OpenRouterCandidateGenerator {
     constructor(
         readonly artifactType: ArtifactType,
-        private readonly client: Pick<OpenRouterClient, "completeJson"> = openRouterClient,
+        private readonly client: Pick<GeminiClient, "completeJson"> = geminiClient,
         private readonly validator: Pick<CandidateValidator, "validate"> = candidateValidator,
     ) {}
 

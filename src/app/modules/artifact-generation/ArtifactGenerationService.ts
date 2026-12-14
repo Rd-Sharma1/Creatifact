@@ -21,11 +21,6 @@ export class ArtifactGenerationService {
         }
         return result;
     }
-
-    async generate(artifactRequestId: string): Promise<GeneratedArtifactCandidates[]> {
-        const context = await this.buildContext(artifactRequestId);
-        return Promise.all(context.requestedArtifactTypes.map(type => this.generateType(context, type)));
-    }
 }
 
 export const artifactGenerationService = new ArtifactGenerationService();

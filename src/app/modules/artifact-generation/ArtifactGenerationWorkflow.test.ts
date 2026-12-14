@@ -10,7 +10,7 @@ import type {
 import type { ArtifactGenerationPersistence } from "./ArtifactGenerationPersistenceService.js";
 import { ArtifactTypesGenerationFailedError, ArtifactGenerationWorkflowService } from "./ArtifactGenerationWorkflowService.js";
 import type { StructuredLogFields, LogSeverity } from "../../common/logger.js";
-import { OpenRouterError } from "../llm/OpenRouterClient.js";
+import { GeminiError } from "../llm/GeminiClient.js";
 
 const requestId = "request-id";
 const context: ArtifactGenerationContext = {
@@ -217,11 +217,11 @@ describe("ArtifactGenerationWorkflowService", () => {
         assert.equal(persistence.candidates.get("X_POST")?.length, 1);
     });
 
-    it("logs safe OpenRouter diagnostic fields without exception details", async () => {
+    it("logs safe Gemini diagnostic fields without exception details", async () => {
         const records: { severity: LogSeverity; event: string; fields?: StructuredLogFields }[] = [];
         const { workflow } = makeWorkflow(
             new MemoryGenerationPersistence(),
-            async () => { throw new OpenRouterError("HTTP_ERROR", 429, { cause: new Error("secret provider response") }); },
+            async () => { throw new GeminiError("HTTP_ERROR", 429, { cause: new Error("secret provider response") }); },
             ["X_POST"],
             (severity, event, fields) => records.push({ severity, event, ...(fields ? { fields } : {}) }),
         );
@@ -231,7 +231,7 @@ describe("ArtifactGenerationWorkflowService", () => {
             ArtifactTypesGenerationFailedError,
         );
         const failure = records.find(record => record.event === "artifact_generation.type_failed");
-        assert.equal(failure?.fields?.provider, "openrouter");
+        assert.equal(failure?.fields?.provider, "gemini");
         assert.equal(failure?.fields?.providerStatus, 429);
         assert.equal(failure?.fields?.diagnosticCode, "HTTP_ERROR");
         assert.equal(failure?.fields?.type, "X_POST");
@@ -240,7 +240,7 @@ describe("ArtifactGenerationWorkflowService", () => {
         assert.equal(failure?.fields?.correlationId, "b4687374-d4d8-4df1-b795-71d7cf34a550");
         assert.equal(failure?.fields?.workflowRunId, "workflow-run-id");
         assert.equal(failure?.fields?.retryAttempt, 2);
-        assert.equal(failure?.fields?.errorName, "OpenRouterError");
+        assert.equal(failure?.fields?.errorName, "GeminiError");
         assert.equal(failure?.fields?.errorCode, "UPSTREAM_PROVIDER_ERROR");
         const serialized = JSON.stringify(failure);
         assert.equal(serialized.includes("secret provider response"), false);

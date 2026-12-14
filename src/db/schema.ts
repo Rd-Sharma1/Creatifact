@@ -125,6 +125,8 @@ export const artifactRequestTable = pgTable("artifact_requests", {
     instructions: text("instructions"),
     scope: jsonb("scope").$type<ArtifactRequestScope>(),
     status: artifactRequestStatusEnum("status").notNull().default("PENDING"),
+    generationRetryAttempts: integer("generation_retry_attempts").notNull().default(0),
+    generationRetryExhaustedAt: timestamp("generation_retry_exhausted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
