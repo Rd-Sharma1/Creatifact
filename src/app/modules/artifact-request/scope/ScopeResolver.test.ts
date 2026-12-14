@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ChangeSet } from "../../../../domain/types.js";
-import { ScopeResolver, type ChangeSetScopeStore, type ScopeDateBounds } from "./ScopeResolver.js";
+import { getScopeDateBounds, ScopeResolver, type ChangeSetScopeStore, type ScopeDateBounds } from "./ScopeResolver.js";
 
 const repositoryId = "repository-a";
 const now = new Date(2026, 6, 15, 12, 30);
@@ -45,6 +45,10 @@ class MemoryScopeStore implements ChangeSetScopeStore {
             .filter(item => item.repositoryId === id)
             .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))[0];
     }
+
+    async findByIds(id: string, ids: string[]): Promise<ChangeSet[]> {
+        return history.filter(item => item.repositoryId === id && ids.includes(item.id));
+    }
 }
 
 const resolver = new ScopeResolver(new MemoryScopeStore());
@@ -80,8 +84,63 @@ describe("ScopeResolver", () => {
         assert.deepEqual(result.map(item => item.id), ["july-12", "july-13", "july-14"]);
     });
 
+    it("resolves CHANGE_SETS to the selected ids that belong to the repository, oldest first", async () => {
+        const result = await resolver.resolve(repositoryId, {
+            type: "CHANGE_SETS",
+            changeSetIds: ["july-14", "july-6", "other-repository"],
+        }, now);
+        assert.deepEqual(result.map(item => item.id), ["july-6", "july-14"]);
+    });
+
     it("returns an empty list when the scope matches no ChangeSets", async () => {
         const result = await resolver.resolve(repositoryId, { type: "DATE_RANGE", from: "2025-01-01", to: "2025-01-01" }, now);
         assert.deepEqual(result, []);
+    });
+});
+
+describe("getScopeDateBounds with a time zone", () => {
+    // 2026-07-15 20:30 UTC is already 2026-07-16 02:00 in Kolkata (UTC+05:30) and still the 15th in New York.
+    const lateUtcEvening = new Date(Date.UTC(2026, 6, 15, 20, 30));
+
+    it("resolves TODAY to the user's calendar day across a UTC midnight", () => {
+        assert.deepEqual(getScopeDateBounds({ type: "TODAY" }, lateUtcEvening, "Asia/Kolkata"), {
+            fromInclusive: new Date("2026-07-15T18:30:00Z"),
+            toExclusive: new Date("2026-07-16T18:30:00Z"),
+        });
+        assert.deepEqual(getScopeDateBounds({ type: "TODAY" }, lateUtcEvening, "America/New_York"), {
+            fromInclusive: new Date("2026-07-15T04:00:00Z"),
+            toExclusive: new Date("2026-07-16T04:00:00Z"),
+        });
+    });
+
+    it("resolves YESTERDAY, THIS_WEEK and LAST_WEEK from the user's calendar day", () => {
+        assert.deepEqual(getScopeDateBounds({ type: "YESTERDAY" }, lateUtcEvening, "Asia/Kolkata"), {
+            fromInclusive: new Date("2026-07-14T18:30:00Z"),
+            toExclusive: new Date("2026-07-15T18:30:00Z"),
+        });
+        // Thursday 2026-07-16 in Kolkata: the week runs Monday 13th to Sunday 19th.
+        assert.deepEqual(getScopeDateBounds({ type: "THIS_WEEK" }, lateUtcEvening, "Asia/Kolkata"), {
+            fromInclusive: new Date("2026-07-12T18:30:00Z"),
+            toExclusive: new Date("2026-07-19T18:30:00Z"),
+        });
+        assert.deepEqual(getScopeDateBounds({ type: "LAST_WEEK" }, lateUtcEvening, "Asia/Kolkata"), {
+            fromInclusive: new Date("2026-07-05T18:30:00Z"),
+            toExclusive: new Date("2026-07-12T18:30:00Z"),
+        });
+    });
+
+    it("treats DATE_RANGE as inclusive days in the user's zone, including a DST change", () => {
+        // Berlin moves from UTC+2 to UTC+1 on 2026-10-25.
+        assert.deepEqual(getScopeDateBounds({ type: "DATE_RANGE", from: "2026-10-24", to: "2026-10-25" }, lateUtcEvening, "Europe/Berlin"), {
+            fromInclusive: new Date("2026-10-23T22:00:00Z"),
+            toExclusive: new Date("2026-10-25T23:00:00Z"),
+        });
+    });
+
+    it("keeps server-local days when no time zone is given", () => {
+        assert.deepEqual(getScopeDateBounds({ type: "TODAY" }, now), {
+            fromInclusive: new Date(2026, 6, 15),
+            toExclusive: new Date(2026, 6, 16),
+        });
     });
 });

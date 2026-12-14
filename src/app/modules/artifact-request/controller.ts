@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { ConflictError, DomainValidationError, NotFoundError } from "../../common/errors.js";
+import { ConflictError, DomainValidationError, NotFoundError, RequestValidationError } from "../../common/errors.js";
 import { parseOrThrow } from "../../common/validation.js";
 import {
     artifactCandidateIdParamsSchema,
@@ -15,6 +15,7 @@ import {
     selectArtifactCandidate,
 } from "./ArtifactCandidateService.js";
 import { createArtifactRequest } from "./service.js";
+import { artifactRequestHistoryQuerySchema, decodeHistoryCursor, listArtifactRequestHistory } from "./ArtifactRequestHistoryService.js";
 
 function validatedArtifactRequestId(req: Request, res: Response): string {
     const authorizedId = res.locals.artifactRequestId;
@@ -44,6 +45,7 @@ export async function createArtifactRequestController(req: Request, res: Respons
         ?? parseOrThrow(artifactRequestCreateSchema, req.body);
     const result = await createArtifactRequest(input, { correlationId: res.locals.requestId });
     if (result.kind === "repository-not-found") throw new NotFoundError("Repository not found");
+    if (result.kind === "change-sets-not-found") throw new NotFoundError("ChangeSet not found");
     if (result.kind === "empty-scope") {
         throw new DomainValidationError("EMPTY_SCOPE", "No ChangeSets match the requested scope");
     }
@@ -62,6 +64,15 @@ export async function createArtifactRequestController(req: Request, res: Respons
         status: result.request.status,
         createdAt: result.request.createdAt,
     });
+}
+
+export async function listArtifactRequestsController(req: Request, res: Response): Promise<void> {
+    const query = parseOrThrow(artifactRequestHistoryQuerySchema, req.query);
+    const cursor = query.cursor === undefined ? null : decodeHistoryCursor(query.cursor);
+    if (query.cursor !== undefined && !cursor) {
+        throw new RequestValidationError({ issues: [{ path: "cursor", code: "invalid_cursor" }] });
+    }
+    res.status(200).json(await listArtifactRequestHistory(res.locals.userId as string, { limit: query.limit, cursor }));
 }
 
 export async function getArtifactRequestController(req: Request, res: Response): Promise<void> {

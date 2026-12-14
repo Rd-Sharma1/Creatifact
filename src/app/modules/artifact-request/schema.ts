@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { ARTIFACT_TYPES } from "../../../domain/types.js";
+import { timeZoneSchema } from "../../common/timeZone.js";
+
+export const MAX_SELECTED_CHANGE_SETS = 200;
 
 const dateRangeScopeSchema = z
     .object({
@@ -11,6 +14,12 @@ const dateRangeScopeSchema = z
         path: ["to"],
         message: "to must be the same day as or later than from",
     });
+
+const changeSetsScopeSchema = z.object({
+    type: z.literal("CHANGE_SETS"),
+    changeSetIds: z.array(z.uuid()).min(1).max(MAX_SELECTED_CHANGE_SETS)
+        .refine(ids => new Set(ids).size === ids.length, { message: "changeSetIds must not contain duplicates" }),
+});
 
 export const artifactRequestCreateSchema = z.object({
     repositoryId: z.uuid(),
@@ -24,8 +33,10 @@ export const artifactRequestCreateSchema = z.object({
         z.object({ type: z.literal("LAST_WEEK") }),
         z.object({ type: z.literal("LATEST") }),
         dateRangeScopeSchema,
+        changeSetsScopeSchema,
     ]).optional(),
     instructions: z.string().nullable().optional(),
+    timeZone: timeZoneSchema.optional(),
 });
 
 export const artifactRequestParamsSchema = z.object({ artifactRequestId: z.uuid() });

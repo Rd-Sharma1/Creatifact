@@ -8,6 +8,7 @@ import { authCookieNames, authenticateSession, readCookie } from "./githubAuth.j
 import { userHasRepositoryAccess } from "./repositoryAuthorization.js";
 import { artifactRequestCreateSchema, artifactRequestParamsSchema } from "../artifact-request/schema.js";
 import { isAllowedOrigin } from "../../middleware/cors.js";
+import { repositoryParamsSchema } from "../repository/activity/RepositoryActivityService.js";
 
 export async function requireSession(req: Request, res: Response, next: NextFunction): Promise<void> {
     const token = readCookie(req.headers.cookie, authCookieNames.session);
@@ -49,5 +50,14 @@ export async function authorizeRepositoryBody(req: Request, res: Response, next:
     const userId = res.locals.userId as string | undefined;
     if (!userId) throw new AuthenticationError();
     if (!await userHasRepositoryAccess(userId, repositoryId)) throw new NotFoundError("Repository not found");
+    next();
+}
+
+export async function authorizeRepositoryParam(req: Request, res: Response, next: NextFunction): Promise<void> {
+    const { repositoryId } = parseOrThrow(repositoryParamsSchema, req.params);
+    const userId = res.locals.userId as string | undefined;
+    if (!userId) throw new AuthenticationError();
+    if (!await userHasRepositoryAccess(userId, repositoryId)) throw new NotFoundError("Repository not found");
+    res.locals.repositoryId = repositoryId;
     next();
 }

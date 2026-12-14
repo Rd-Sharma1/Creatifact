@@ -17,4 +17,23 @@ describe("artifactRequestCreateSchema", () => {
             ...base, artifactTypes: ["X_POST", "X_POST"], scope: { type: "LATEST" },
         }).success, false);
     });
+
+    it("accepts a CHANGE_SETS scope of 1–200 unique ids and rejects anything else", () => {
+        const ids = Array.from({ length: 201 }, (_, index) => `8c93393c-328e-4d56-b694-${String(index).padStart(12, "0")}`);
+        const accepts = (scope: unknown) => artifactRequestCreateSchema.safeParse({ ...base, scope }).success;
+
+        assert.equal(accepts({ type: "CHANGE_SETS", changeSetIds: ids.slice(0, 1) }), true);
+        assert.equal(accepts({ type: "CHANGE_SETS", changeSetIds: ids.slice(0, 200) }), true);
+        assert.equal(accepts({ type: "CHANGE_SETS", changeSetIds: ids }), false);
+        assert.equal(accepts({ type: "CHANGE_SETS", changeSetIds: [] }), false);
+        assert.equal(accepts({ type: "CHANGE_SETS", changeSetIds: [ids[0], ids[0]] }), false);
+        assert.equal(accepts({ type: "CHANGE_SETS", changeSetIds: ["not-a-uuid"] }), false);
+        assert.equal(accepts({ type: "CHANGE_SETS" }), false);
+    });
+
+    it("accepts an optional supported timeZone", () => {
+        assert.equal(artifactRequestCreateSchema.parse({ ...base, timeZone: "Asia/Kolkata" }).timeZone, "Asia/Kolkata");
+        assert.equal(artifactRequestCreateSchema.parse(base).timeZone, undefined);
+        assert.equal(artifactRequestCreateSchema.safeParse({ ...base, timeZone: "Mars/Olympus" }).success, false);
+    });
 });

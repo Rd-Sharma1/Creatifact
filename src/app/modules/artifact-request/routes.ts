@@ -5,6 +5,7 @@ import {
     discardArtifactCandidateController,
     editArtifactCandidateController,
     getArtifactRequestController,
+    listArtifactRequestsController,
     selectArtifactCandidateController,
 } from "./controller.js";
 import { authorizeArtifactRequest, authorizeRepositoryBody, protectUnsafeRequests, requireSession } from "../auth/middleware.js";
@@ -12,6 +13,7 @@ import { authorizeArtifactRequest, authorizeRepositoryBody, protectUnsafeRequest
 const artifactRequestRouter: Router = express.Router();
 
 artifactRequestRouter.use(requireSession, protectUnsafeRequests);
+artifactRequestRouter.get("/", listArtifactRequestsController);
 artifactRequestRouter.post("/", authorizeRepositoryBody, createArtifactRequestController);
 artifactRequestRouter.get("/:artifactRequestId", authorizeArtifactRequest, getArtifactRequestController);
 artifactRequestRouter.patch("/:artifactRequestId/candidates/:candidateId", authorizeArtifactRequest, editArtifactCandidateController);
