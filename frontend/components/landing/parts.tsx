@@ -39,9 +39,9 @@ export const postText = post.map(part => part.text).join("");
 export const postLength = Array.from(postText).length;
 
 export const notes = [
-    { n: 1, claim: "Renews five minutes before expiry", quote: "renewSessionIfExpiringWithin(5 * MINUTE)", sha: "a81f2c7" },
-    { n: 2, claim: "Handled once, in middleware", quote: "export function middleware(request: NextRequest)", sha: "b4e091d" },
-    { n: 3, claim: "Route-level checks removed", quote: "if (session.expired) await renew(session)", sha: "b4e091d" },
+    { n: 1, claim: "Renews five minutes before expiry", quote: "renewSessionIfExpiringWithin(5 * MINUTE)", from: "Tue · Renew sessions in middleware" },
+    { n: 2, claim: "Handled once, in middleware", quote: "export function middleware(request: NextRequest)", from: "Tue · Renew sessions in middleware" },
+    { n: 3, claim: "Route-level checks removed", quote: "if (session.expired) await renew(session)", from: "Wed · Remove four route-level session checks" },
 ];
 
 /* ---------- Page chrome ---------- */
@@ -133,7 +133,7 @@ export function MarginNotes({ count = notes.length, active }: { count?: number; 
             {notes.slice(0, count).map(note => (
                 <li key={note.n} data-active={active === note.n || undefined}>
                     <span className="lp-num">{note.n}</span>
-                    <span><span className="lp-note-claim">{note.claim}</span><q>{note.quote}</q><span className="lp-note-sha">change set {note.sha}</span></span>
+                    <span><span className="lp-note-claim">{note.claim}</span><q>{note.quote}</q><span className="lp-note-from">{note.from}</span></span>
                 </li>
             ))}
         </ol>

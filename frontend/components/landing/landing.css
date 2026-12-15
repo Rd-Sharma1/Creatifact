@@ -71,7 +71,8 @@
 .lp-notes li[data-active] .lp-num { background: var(--accent); color: var(--on-primary); }
 .lp-note-claim { display: block; color: var(--text); }
 .lp-notes q { display: block; margin-top: 3px; overflow: hidden; color: var(--mute); font-family: var(--serif); font-size: 13.5px; font-style: italic; text-overflow: ellipsis; white-space: nowrap; quotes: "“" "”"; }
-.lp-note-sha { display: block; margin-top: 3px; color: var(--faint); font-family: var(--font-geist-mono), monospace; font-size: 10.5px; }
+/* Where a claim came from, in words, as the request page says it. */
+.lp-note-from { display: block; margin-top: 4px; color: var(--faint); font-size: 11px; line-height: 1.4; }
 .lp-stamp { display: inline-block; padding: 3px 9px; border: 1.5px solid var(--accent); border-radius: 5px; color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; transform: rotate(-4deg); animation: lp-stamp 260ms var(--ease-out) both; }
 @keyframes lp-stamp { from { opacity: 0; transform: rotate(-4deg) scale(1.2); } }
 
@@ -117,21 +118,6 @@
 
 .dm-doc { height: 100%; padding: 36px 40px; }
 .dm-greet { font-family: var(--serif); font-size: 32px; letter-spacing: -0.02em; }
-.dm-card { margin-top: 20px; padding: 22px 24px; border-radius: 14px; background: color-mix(in oklab, var(--canvas) 45%, var(--paper)); box-shadow: inset 0 0 0 1px var(--line); }
-.dm-sentence { font-family: var(--serif); font-size: 26px; line-height: 1.55; }
-.dm-pick-wrap { position: relative; display: inline-block; }
-.dm-pick { display: inline-block; padding: 0 2px; border-bottom: 1.5px solid var(--accent); transition: background-color 150ms ease; }
-.dm-pick[data-open], .dm-pick[data-hover] { background: var(--tint); }
-.dm-word { border-bottom: 1.5px solid var(--accent); }
-.dm-menu { position: absolute; top: calc(100% + 8px); left: -10px; z-index: 5; display: grid; min-width: 200px; padding: 6px; border-radius: 12px; background: var(--paper); box-shadow: 0 0 0 1px rgba(40, 30, 20, 0.08), 0 18px 40px -16px rgba(40, 30, 20, 0.28); font-size: 17px; opacity: 0; transform: scale(0.99); transform-origin: 24px top; visibility: hidden; transition: opacity 150ms var(--ease-smooth), transform 150ms var(--ease-smooth), visibility 0s linear 150ms; }
-.dm-menu[data-open] { opacity: 1; transform: none; visibility: visible; transition: opacity 250ms var(--ease-smooth), transform 250ms var(--ease-smooth), visibility 0s; }
-.dm-menu[data-open] { animation: dm-menu-in 250ms var(--ease-smooth) both; }
-@keyframes dm-menu-in { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
-.dm-menu-item { padding: 5px 10px; border-radius: 7px; color: var(--dim); }
-.dm-menu-item[data-on] { color: var(--text); }
-.dm-menu-item[data-hover] { background: color-mix(in oklab, var(--text) 5%, transparent); color: var(--text); }
-.dm-note { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line-2); color: var(--faint); font-family: var(--serif); font-size: 17px; font-style: italic; }
-.dm-draft { margin-top: 18px; }
 .dk-btn[data-hover] { filter: brightness(1.12); }
 .dk-btn[data-pressed] { transform: scale(0.97); }
 
@@ -151,9 +137,8 @@
 .dm-proof-notes .lp-notes { min-height: 150px; padding: 18px 0 0 14px; border-left: 1px solid var(--line-2); }
 .dm-proof-notes .lp-notes li { animation: m-fade 250ms var(--ease-smooth) both; }
 
-.ss-stage[data-layout="compact"] .dm-window { top: 16px; left: 16px; width: 380px; height: 500px; }
+.ss-stage[data-layout="compact"] .dm-window { top: 16px; left: 16px; width: 380px; height: 580px; }
 .ss-stage[data-layout="compact"] .dm-doc { padding: 24px 20px; }
-.ss-stage[data-layout="compact"] .dm-sentence { font-size: 22px; }
 .ss-stage[data-layout="compact"] .dm-proof { grid-template-columns: 1fr; }
 .ss-stage[data-layout="compact"] .dm-proof-notes { display: none; }
 
@@ -173,20 +158,11 @@
 @media (max-width: 860px) {
   .dm-actions .dk-btn { width: 100%; }
 }
-.dm-next { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 28px 0 0; padding: 0; list-style: none; }
-.dm-next li { display: grid; gap: 7px; align-content: start; padding: 0 16px; border-left: 1px solid var(--line); }
-.dm-next li:first-child { padding-left: 0; border-left: 0; }
-.dm-next span { color: var(--accent); font-family: var(--serif); font-size: 14px; }
-.dm-next b { font-family: var(--serif); font-size: 16px; font-weight: 400; }
-.ss-stage[data-layout="compact"] .dm-next { display: none; }
-/* Compose sits in the middle of the visible window, as the real page does, and stops short of the crop. */
-.dm-compose { max-width: 520px; padding-top: 120px; }
 /* The draft and its notes stay clear of the crop: real words are never cut. */
 .dm-proofs { max-width: 640px; }
 .dm-proof { grid-template-columns: minmax(0, 1fr) 190px; }
 .dm-proof-actions { opacity: 0; transition: opacity 400ms ease-in-out; }
 .dm-proof-actions[data-ready] { opacity: 1; }
-.ss-stage[data-layout="compact"] .dm-compose { padding-top: 0; }
 
 /* ---------- Motion (find-animation-opportunities sweep, tuned with transitions-polish) ---------- */
 /* Each page of the walkthrough eases in like a page slide: 250ms, 8px, 3px blur. The old page leaves at once. */
@@ -266,7 +242,6 @@ html:has(.lp.dm) { scroll-behavior: smooth; }
 @keyframes dm-stream-in { from { opacity: 0; filter: blur(3px); } }
 @media (prefers-reduced-motion: reduce) {
   .dm-stream { animation: m-fade 200ms ease both; }
-  .dm-menu[data-open] { animation: m-fade 150ms ease both; }
 }
 
 /* ---------- Round 2: dealt grounds, the accent's job, Hugeicons ---------- */
@@ -368,4 +343,51 @@ html:has(.lp.dm) { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) {
   .dm-next-link .dm-ico { transition: none; }
   .t-icon-swap .t-icon { transition: none !important; }
+}
+
+/* ---------- The walkthrough's compose page: the week, and the bar picks land in ---------- */
+.dm-cal { display: grid; gap: 16px; padding-top: 20px; }
+.dm-week { display: grid; grid-template-columns: repeat(5, 128px); gap: 8px; }
+.dm-day { display: grid; align-content: start; gap: 7px; min-height: 236px; padding: 9px; border-radius: 12px; background: color-mix(in oklab, var(--canvas) 50%, var(--paper)); box-shadow: inset 0 0 0 1px var(--line); }
+.dm-day[data-today] { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, var(--paper)); }
+.dm-day-head { padding: 1px 3px 2px; color: var(--mute); font-size: 11.5px; }
+.dm-day-head b { color: var(--text); font-weight: 600; }
+.dm-day[data-today] .dm-day-head b { color: var(--accent); }
+.dm-day-none { padding: 0 3px; color: var(--faint); font-size: 11px; }
+.dm-card { position: relative; display: grid; gap: 5px; padding: 10px; border-radius: 10px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(40, 30, 20, 0.05); transition: background-color 150ms ease, box-shadow 150ms ease, transform 200ms var(--ease-smooth); }
+.dm-card[data-hover] { transform: translateY(-2px); box-shadow: 0 0 0 1px var(--line-2), 0 8px 18px -10px rgba(40, 30, 20, 0.25); }
+.dm-card[data-on] { background: var(--tint); box-shadow: 0 0 0 1.5px var(--accent); }
+.dm-card-check { position: absolute; top: 8px; right: 8px; color: var(--accent); opacity: 0; transform: scale(0.6); transition: opacity 150ms ease, transform 250ms cubic-bezier(0.34, 1.36, 0.64, 1); }
+.dm-card[data-on] .dm-card-check { opacity: 1; transform: none; }
+.dm-card-title { padding-right: 16px; font-family: var(--serif); font-size: 14px; line-height: 1.28; }
+.dm-card-meta { color: var(--mute); font-family: var(--font-geist-mono), monospace; font-size: 10px; }
+.dm-bar { display: grid; width: 540px; gap: 10px; padding: 12px 12px 12px 16px; border-radius: 16px; background: var(--paper); box-shadow: 0 0 0 1px var(--line-2), 0 18px 40px -18px rgba(40, 30, 20, 0.32); }
+.dm-chips { display: flex; min-height: 28px; align-items: center; gap: 6px; }
+.dm-bar-empty { color: var(--faint); font-size: 12px; }
+.dm-bar-hint { color: var(--mute); font-family: var(--serif); font-size: 16px; font-style: italic; }
+.dm-chip-pick { display: inline-flex; min-width: 0; max-width: 250px; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; background: var(--tint); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, var(--paper)); font-family: var(--serif); font-size: 13.5px; white-space: nowrap; animation: dm-chip-fly 400ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.dm-chip-pick > span { overflow: hidden; text-overflow: ellipsis; }
+.dm-chip-pick i { color: var(--accent); font-family: var(--font-geist-mono), monospace; font-size: 10px; font-style: normal; }
+/* From the card it was picked on into the bar: where did my pick go? */
+@keyframes dm-chip-fly { from { opacity: 0.4; transform: translate(var(--fx, 0px), var(--fy, 0px)) scale(0.92); } }
+.dm-bar-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dm-bar-sentence { font-family: var(--serif); font-size: 17px; }
+.dm-bar-sentence b { border-bottom: 1.5px solid var(--accent); font-weight: 400; }
+.dm-draft[data-off] { opacity: 0.45; }
+.dm-title-more { color: var(--faint); }
+
+/* Phone: two days, the bar whole inside the crop, and room kept for both chips so the button never moves under the cursor. */
+.ss-stage[data-layout="compact"] .dm-cal, .ss-stage[data-layout="compact"] .dm-proofs { width: 306px; }
+.ss-stage[data-layout="compact"] .dm-cal { gap: 12px; padding-top: 0; }
+.ss-stage[data-layout="compact"] .dm-week { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ss-stage[data-layout="compact"] .dm-day { min-height: 136px; }
+.ss-stage[data-layout="compact"] .dm-title { font-size: 25px; }
+.ss-stage[data-layout="compact"] .dm-bar { width: 100%; }
+.ss-stage[data-layout="compact"] .dm-chips { min-height: 62px; flex-direction: column; align-items: flex-start; }
+.ss-stage[data-layout="compact"] .dm-bar-sentence { font-size: 16px; }
+.ss-stage[data-layout="compact"] .dm-bar-row { flex-direction: column; align-items: stretch; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dm-chip-pick { animation: m-fade 200ms ease both; }
+  .dm-card, .dm-card-check { transition: none; }
 }
