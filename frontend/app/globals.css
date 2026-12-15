@@ -127,23 +127,35 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-dot[data-tone="run"] { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 25%, transparent); }
 .dk-dot[data-tone="bad"] { background: var(--bad); }
 
-/* Roman step numerals (compose page). */
-.dk-roman { color: var(--accent); font-family: var(--serif); font-size: 15px; }
-
 /* ---------- App shell ---------- */
 .dk-shell { display: grid; min-height: 100vh; grid-template-columns: 236px 1fr; }
 .dk-side { position: sticky; top: 0; display: flex; height: 100vh; flex-direction: column; gap: 2px; padding: 16px 10px; }
 .dk-side > .dk-logo { margin: 0 8px 16px; }
-.dk-new { justify-content: flex-start; width: 100%; margin-bottom: 10px; }
+.dk-new { gap: 7px; justify-content: flex-start; width: 100%; margin-bottom: 10px; }
 .dk-side-item { display: flex; width: 100%; height: 30px; align-items: center; gap: 9px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--dim); cursor: pointer; font-size: 13.5px; text-align: left; }
 .dk-side-item[aria-current="page"], .dk-side-item[aria-checked="true"] { background: color-mix(in oklab, var(--text) 7%, transparent); color: var(--text); }
 @media (hover: hover) and (pointer: fine) { .dk-side-item:not(.dk-static):not([aria-current="page"]):not([aria-checked="true"]):hover { background: color-mix(in oklab, var(--text) 4%, transparent); } }
 .dk-static { cursor: default; }
 .dk-side-label { display: flex; align-items: baseline; gap: 8px; margin: 18px 8px 4px; color: var(--faint); font-size: 12px; }
-.dk-side-owner-label { margin-left: auto; overflow: hidden; color: var(--faint); font-family: var(--mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .dk-side-group { margin: 12px 8px 2px; overflow: hidden; color: var(--faint); font-family: var(--mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-/* Long repository lists scroll on their own; the account row stays pinned below. */
-.dk-side-repos { display: grid; flex: 1 1 auto; align-content: start; gap: 2px; min-height: 0; margin: 0 -4px; padding: 0 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+/* Repositories and Recent share one scroll; the account row stays pinned below. */
+.dk-side-scroll { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; margin: 0 -4px; padding: 0 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.dk-side-repos { display: grid; gap: 2px; }
+.dk-side-hint { margin-left: auto; color: var(--faint); font-family: var(--mono); font-size: 10.5px; }
+.dk-side-repo { justify-content: space-between; }
+.dk-side-count { flex: none; color: var(--faint); font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* Recent: status in words and the formats asked for, never coloured dots. */
+.dk-recent { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.dk-recent-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 6px 8px; border-radius: 7px; color: var(--dim); font-size: 13px; }
+.dk-recent-item[aria-current="page"] { background: color-mix(in oklab, var(--text) 7%, transparent); color: var(--text); }
+@media (hover: hover) and (pointer: fine) { .dk-recent-item:not([aria-current="page"]):hover { background: color-mix(in oklab, var(--text) 4%, transparent); color: var(--text); } }
+.dk-recent-text { display: grid; min-width: 0; gap: 1px; }
+.dk-recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-recent-title[data-failed] { color: var(--mute); }
+.dk-recent-meta { overflow: hidden; color: var(--faint); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.dk-recent-formats { display: inline-flex; gap: 3px; padding-top: 3px; }
+.dk-recent-format { display: inline-grid; color: var(--faint); }
+.dk-recent-format[data-signed] { color: var(--text); }
 .dk-side-repos > [role="group"] { display: grid; gap: 2px; }
 .dk-me { display: flex; flex: none; align-items: center; gap: 9px; margin-top: 8px; padding: 8px; border-top: 1px solid var(--line); color: var(--dim); }
 .dk-face { display: grid; width: 24px; height: 24px; flex: none; place-items: center; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: 10px; font-weight: 600; text-transform: uppercase; }
@@ -158,58 +170,12 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-bar-signout { display: none; height: 28px; margin-left: auto; padding: 0 8px; font-size: 12.5px; }
 
 /* ---------- Compose (dashboard) ----------
-   One centred column, vertically balanced in the sheet: the sentence is the page. */
-.dk-desk { display: flex; width: min(760px, 100% - 64px); min-height: calc(100vh - 64px); flex-direction: column; justify-content: center; margin: 0 auto; padding: 56px 0 80px; }
-.dk-compose { margin-top: 30px; padding: 26px 30px 24px; border-radius: 16px; background: color-mix(in oklab, var(--canvas) 45%, var(--paper)); box-shadow: inset 0 0 0 1px var(--line); }
-.dk-kicker + .dk-sentence { margin-top: 10px; }
-.dk-sentence { margin: 0; font-family: var(--serif); font-size: 30px; line-height: 1.5; letter-spacing: -0.012em; text-wrap: pretty; }
+   The page's own styles live in app/dashboard/compose.css; these are shared. */
+/* A format that can be switched off: struck through and dashed when it is. */
 .dk-slot { padding: 0 1px; border: 0; border-bottom: 1.5px dashed var(--line-2); border-radius: 0; background: none; cursor: pointer; font: inherit; color: var(--faint); text-decoration: line-through; text-decoration-thickness: 1px; transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease; }
 .dk-slot[aria-pressed="true"] { color: var(--text); text-decoration: none; }
-/* Words that choose: an amber underline and a small caret; focus tints the word instead of boxing it. */
-.dk-pick-wrap { position: relative; display: inline-block; }
-.dk-pick { display: inline-flex; align-items: baseline; gap: 4px; padding: 0 2px; border: 0; border-bottom: 1.5px solid var(--accent); border-radius: 0; background: none; color: var(--text); cursor: pointer; font: inherit; transition: background-color 150ms ease, border-color 150ms ease; }
-.dk-pick-caret { align-self: center; margin-top: 0.12em; color: var(--mute); transition: color 150ms ease; }
-.dk-pick[aria-expanded="true"] { background: var(--tint); }
-.dk-pick[aria-expanded="true"] .dk-pick-caret { color: var(--accent); }
-.dk-slot:focus-visible, .dk-pick:focus-visible { outline: none; border-radius: 3px 3px 0 0; background: color-mix(in oklab, var(--accent) 16%, var(--paper)); }
-@media (hover: hover) and (pointer: fine) {
-  .dk-slot:hover { border-bottom-color: var(--text); }
-  .dk-pick:hover .dk-pick-caret { color: var(--accent); }
-}
-/* The list under a word. Opens from its word (250ms), closes quicker (150ms); stays mounted so both directions transition. */
-.dk-pop { position: absolute; top: calc(100% + 10px); left: -12px; z-index: 30; display: flex; width: max-content; min-width: 240px; max-width: min(340px, 100vw - 32px); flex-direction: column; overflow: hidden; border-radius: 12px; background: var(--paper); box-shadow: 0 0 0 1px rgba(40, 30, 20, 0.08), 0 2px 4px rgba(40, 30, 20, 0.04), 0 18px 40px -16px rgba(40, 30, 20, 0.28); font-family: var(--sans); font-size: 14px; letter-spacing: -0.006em; line-height: 1.4; transform-origin: 24px top; opacity: 0; transform: scale(0.97) translateY(-4px); visibility: hidden; pointer-events: none; transition: opacity 150ms var(--ease-smooth), transform 150ms var(--ease-smooth), visibility 0s linear 150ms; }
-.dk-pop[data-align="end"] { right: -12px; left: auto; transform-origin: calc(100% - 24px) top; }
-.dk-pop[data-open] { opacity: 1; transform: none; visibility: visible; pointer-events: auto; transition: opacity 250ms var(--ease-smooth), transform 250ms var(--ease-smooth), visibility 0s; }
-.dk-pop-search { flex: none; width: 100%; height: 42px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--line); outline: none; background: transparent; color: var(--text); font-size: 14px; }
-.dk-pop-search::placeholder { color: var(--faint); }
-.dk-pop-search::-webkit-search-cancel-button { display: none; }
-.dk-pop-list { max-height: min(320px, 50vh); padding: 6px; overflow-y: auto; outline: none; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
-.dk-pop-group { margin: 8px 10px 4px; color: var(--faint); font-family: var(--mono); font-size: 11px; letter-spacing: 0; }
-.dk-pop-group:first-child { margin-top: 4px; }
-.dk-pop-option { display: flex; min-height: 34px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; border-radius: 7px; color: var(--dim); cursor: pointer; font-family: var(--serif); font-size: 17px; letter-spacing: -0.005em; }
-.dk-pop-option[aria-selected="true"] { color: var(--text); }
-.dk-pop-option[aria-selected="true"] svg { flex: none; color: var(--accent); }
-/* Highlight follows the pointer and the arrow keys instantly: list navigation never animates. */
-.dk-pop-option[data-active] { background: color-mix(in oklab, var(--text) 5%, transparent); color: var(--text); }
-.dk-pop-empty { margin: 0; padding: 10px; color: var(--mute); font-size: 13px; }
-/* Inset by 2px so the collapsing wrapper never clips the fields' hairlines. */
-.dk-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 0 -2px; padding: 18px 2px 2px; }
-.dk-range label { display: grid; gap: 4px; color: var(--mute); font-size: 12px; }
-.dk-range-dash { padding-bottom: 8px; color: var(--faint); font-family: var(--serif); font-size: 18px; }
-.dk-field { height: 36px; padding: 0 10px; border: 0; border-radius: 8px; outline: none; background: var(--paper); box-shadow: 0 0 0 1px var(--line-2); color: var(--text); font-family: var(--mono); font-size: 13px; transition: box-shadow 150ms ease; }
-.dk-field:focus { box-shadow: 0 0 0 1px var(--text); }
-/* The note is written on the card, in the same type as the sentence, under a hairline. */
-.dk-note { display: block; width: 100%; min-height: calc(1.5em + 16px); margin-top: 22px; padding: 14px 0 2px; overflow: hidden; border: 0; border-top: 1px solid var(--line-2); border-radius: 0; outline: none; background: transparent; color: var(--text); font-family: var(--serif); font-size: 19px; line-height: 1.5; letter-spacing: -0.005em; resize: none; transition: border-color 150ms ease; }
-.dk-note::placeholder { color: var(--faint); font-style: italic; opacity: 1; }
-.dk-note:focus { border-top-color: color-mix(in oklab, var(--text) 45%, var(--paper)); }
-.dk-compose-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 20px; }
-.dk-fine { margin: 0; color: var(--mute); font-size: 12.5px; }
-.dk-next { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 36px 0 0; padding: 0; list-style: none; }
-.dk-next li { display: grid; grid-template-columns: auto 1fr; align-content: start; column-gap: 8px; padding: 0 20px 0 0; }
-.dk-next li + li { padding-left: 20px; border-left: 1px solid var(--line); }
-.dk-next .dk-roman { font-size: 15px; line-height: 1.4; }
-.dk-next b { font-family: var(--serif); font-size: 16.5px; font-weight: 400; line-height: 1.4; }
-.dk-next p { grid-column: 2; margin: 3px 0 0; color: var(--mute); font-size: 12.5px; line-height: 1.5; }
+.dk-slot:focus-visible { outline: none; border-radius: 3px 3px 0 0; background: color-mix(in oklab, var(--accent) 16%, var(--paper)); }
+@media (hover: hover) and (pointer: fine) { .dk-slot:hover { border-bottom-color: var(--text); } }
 .dk-empty { width: min(640px, 100% - 64px); margin: 0 auto; padding: 72px 0; }
 
 /* ---------- Proofs (request) ---------- */
@@ -217,6 +183,11 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-props { display: grid; grid-template-columns: 100px 1fr; gap: 6px 12px; margin: 20px 0 0; font-size: 13px; }
 .dk-props dt { color: var(--mute); }
 .dk-props dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* "and 2 more" after a picked-moments heading: the same size, quieter. */
+.dk-h2-more { color: var(--faint); }
+/* The moments a request was drafted from, one per line, by day and headline. */
+.dk-from { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.dk-from li { padding-left: 10px; border-left: 2px solid color-mix(in oklab, var(--accent) 45%, var(--paper)); }
 .dk-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 26px; padding: 12px 16px; border-radius: 10px; background: color-mix(in oklab, var(--canvas) 50%, var(--paper)); box-shadow: inset 0 0 0 1px var(--line); color: var(--mute); font-size: 13px; }
 .dk-agent .dk-mono { margin-left: auto; color: var(--faint); }
 .dk-h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 40px 0 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; }
@@ -249,7 +220,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-notes li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; }
 .dk-notes li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .dk-notes q { display: block; margin-top: 3px; color: var(--mute); font-family: var(--serif); font-size: 13.5px; font-style: italic; quotes: "“" "”"; }
-.dk-notes .dk-mono { display: block; margin-top: 3px; color: var(--faint); font-size: 10.5px; }
+/* Where a claim came from, in words ("Tue · Renew sessions in middleware"), so regular type rather than mono. */
+.dk-note-from { display: block; margin-top: 4px; color: var(--faint); font-size: 11.5px; line-height: 1.4; }
 .dk-num { display: inline-grid; width: 17px; height: 17px; place-items: center; border-radius: 50%; background: color-mix(in oklab, var(--accent) 16%, var(--paper)); color: var(--cite); font-size: 10px; font-weight: 600; }
 .dk-tucked { margin: 8px 0 0 20px; }
 
@@ -263,11 +235,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .dk-bar-signout { display: inline-flex; }
   .dk-bar-end { display: none; }
   .dk-main { padding: 8px; }
-  .dk-sentence { font-size: 24px; }
-  .dk-desk { width: calc(100% - 40px); min-height: 0; padding-top: 40px; }
-  .dk-compose { padding: 22px 20px 20px; }
-  .dk-next { grid-template-columns: 1fr; gap: 14px; }
-  .dk-next li + li { padding-left: 0; border-left: 0; }
   .dk-h2 { font-size: 36px; }
 }
 
@@ -277,6 +244,5 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .m-rise, .m-swap { animation: m-fade 200ms ease both; }
   .m-shimmer::before, .m-line::after { animation: none; }
   .m-collapse { transition: none; }
-  .dk-pop { transform: none; }
   .dk-stamp { animation: m-fade 200ms ease both; }
 }

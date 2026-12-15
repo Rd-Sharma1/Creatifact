@@ -1,10 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { logout, type AuthorizedRepository, type CurrentUser } from "@/lib/api";
-import { groupByOwner } from "@/lib/presentation";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Add01Icon, Linkedin01Icon, NewTwitterIcon } from "@hugeicons/core-free-icons";
+import { getActivitySummary, listArtifactRequests, logout, type ActivitySummary, type ArtifactRequestHistoryItem, type AuthorizedRepository, type CurrentUser } from "@/lib/api";
+import { browserTimeZone, groupByOwner, historyStatus, historyTitle, localDate, typeName, week } from "@/lib/presentation";
+
+/**
+ * This week's commit counts per repository and the most recent requests. The sidebar is secondary: when either
+ * call fails it simply goes without, and the page keeps working.
+ */
+function useSidebarData(refreshKey?: unknown) {
+    const [counts, setCounts] = useState<Map<string, ActivitySummary["repositories"][number]>>(new Map());
+    const [recent, setRecent] = useState<ArtifactRequestHistoryItem[]>([]);
+    useEffect(() => {
+        let active = true;
+        const timeZone = browserTimeZone();
+        const { from, to } = week("THIS_WEEK", localDate(new Date(), timeZone));
+        getActivitySummary({ from, to, timeZone })
+            .then(summary => { if (active) setCounts(new Map(summary.repositories.map(row => [row.id, row]))); })
+            .catch(() => { /* counts are optional */ });
+        listArtifactRequests(8)
+            .then(history => { if (active) setRecent(history.items); })
+            .catch(() => { /* the list is optional */ });
+        return () => { active = false; };
+    }, [refreshKey]);
+    return { counts, recent };
+}
 
 type AppShellProps = {
     user: CurrentUser | null;
@@ -15,14 +39,18 @@ type AppShellProps = {
     onSelectRepository?: (repositoryId: string) => void;
     crumbs: ReactNode;
     end?: ReactNode;
+    /** The request on screen, so its row in Recent reads as the current page. */
+    currentRequestId?: string;
     children: ReactNode;
 };
 
-export function AppShell({ user, repositories, current, selectedRepositoryId, onSelectRepository, crumbs, end, children }: AppShellProps) {
+export function AppShell({ user, repositories, current, selectedRepositoryId, onSelectRepository, crumbs, end, currentRequestId, children }: AppShellProps) {
     const router = useRouter();
     const [signingOut, setSigningOut] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const groups = groupByOwner(repositories);
+    const { counts, recent } = useSidebarData(currentRequestId);
+    const [now] = useState(() => new Date());
 
     async function signOut() {
         setSigningOut(true);
@@ -41,7 +69,7 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
             <aside className="dk-side" aria-label="Sidebar">
                 <Link href="/dashboard" className="dk-logo m-press"><span className="dk-mark" aria-hidden="true" />creatifact</Link>
                 <Link href="/dashboard" className="dk-btn dk-btn-quiet dk-new m-press">
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+                    <HugeiconsIcon icon={Add01Icon} size={14} aria-hidden="true" />
                     New draft
                 </Link>
                 <nav aria-label="Workspace">
@@ -49,28 +77,61 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
                     {current === "proofs" && <span className="dk-side-item dk-static" aria-current="page">Proofs</span>}
                 </nav>
 
-                <p className="dk-side-label" id="repositories-label">
-                    Repositories
-                    {groups.length === 1 && <span className="dk-side-owner-label">{groups[0].owner}</span>}
-                </p>
-                {/* Owners head their own group, so names read without a repeated "owner/" prefix. */}
-                <div className="dk-side-repos" role={onSelectRepository ? "radiogroup" : undefined} aria-labelledby="repositories-label">
-                    {groups.map(group => (
-                        <div key={group.owner} role="group" aria-label={group.owner}>
-                            {groups.length > 1 && <p className="dk-side-group">{group.owner}</p>}
-                            {group.repositories.map(repository => onSelectRepository ? (
-                                <button key={repository.id} type="button" role="radio" aria-checked={repository.id === selectedRepositoryId}
-                                    className="dk-side-item m-press" title={`${repository.owner}/${repository.name}`} onClick={() => onSelectRepository(repository.id)}>
-                                    <span className="dk-truncate">{repository.name}</span>
-                                </button>
-                            ) : (
-                                <div key={repository.id} className="dk-side-item dk-static" title={`${repository.owner}/${repository.name}`}>
-                                    <span className="dk-truncate">{repository.name}</span>
-                                </div>
+                {/* Repositories and Recent share one scroll, so a long repository list never pushes Recent away. */}
+                <div className="dk-side-scroll">
+                    <p className="dk-side-label" id="repositories-label">Repositories<span className="dk-side-hint">this week</span></p>
+                    {/* Owners head their own group, so names read without a repeated "owner/" prefix. */}
+                    <div className="dk-side-repos" role={onSelectRepository ? "radiogroup" : undefined} aria-labelledby="repositories-label">
+                        {groups.map(group => (
+                            <div key={group.owner} role="group" aria-label={group.owner}>
+                                <p className="dk-side-group">{group.owner}</p>
+                                {group.repositories.map(repository => {
+                                    const count = counts.get(repository.id);
+                                    const label = <>
+                                        <span className="dk-truncate">{repository.name}</span>
+                                        <span className="dk-side-count" title={count ? `${count.commits} commits this week` : undefined}>{count?.commits ? count.commits : "–"}</span>
+                                    </>;
+                                    return onSelectRepository ? (
+                                        <button key={repository.id} type="button" role="radio" aria-checked={repository.id === selectedRepositoryId}
+                                            className="dk-side-item dk-side-repo m-press" title={`${repository.owner}/${repository.name}`} onClick={() => onSelectRepository(repository.id)}>{label}</button>
+                                    ) : (
+                                        <div key={repository.id} className="dk-side-item dk-side-repo dk-static" title={`${repository.owner}/${repository.name}`}>{label}</div>
+                                    );
+                                })}
+                            </div>
+                        ))}
+                        {repositories.length === 0 && <p className="dk-side-item dk-static dk-mute">None connected yet</p>}
+                    </div>
+
+                    {recent.length > 0 && <>
+                        {/* Requests are listed per repository, not per person, so this can include a teammate's. */}
+                        <p className="dk-side-label">Recent in your repositories</p>
+                        <ol className="dk-recent">
+                            {recent.map(item => (
+                                <li key={item.id}>
+                                    <Link href={`/dashboard/requests/${encodeURIComponent(item.id)}`} className="dk-recent-item m-press" aria-current={item.id === currentRequestId ? "page" : undefined}>
+                                        <span className="dk-recent-text">
+                                            {item.status === "PENDING" || item.status === "GENERATING"
+                                                ? <span className="m-shimmer dk-recent-title" data-text={historyTitle(item)}>{historyTitle(item)}</span>
+                                                : <span className="dk-recent-title" data-failed={item.status === "FAILED" || undefined}>{historyTitle(item)}</span>}
+                                            <span className="dk-recent-meta">{item.repository.name} · {historyStatus(item, now)}</span>
+                                        </span>
+                                        {/* The formats asked for: ink once signed, faint until then. */}
+                                        <span className="dk-recent-formats">
+                                            {item.artifactTypes.map(type => {
+                                                const signed = item.approvedTypes.includes(type);
+                                                return (
+                                                    <span key={type} className="dk-recent-format" data-signed={signed || undefined} title={`${typeName[type]}, ${signed ? "signed" : "not signed yet"}`}>
+                                                        <HugeiconsIcon icon={type === "X_POST" ? NewTwitterIcon : Linkedin01Icon} size={12} aria-hidden="true" />
+                                                    </span>
+                                                );
+                                            })}
+                                        </span>
+                                    </Link>
+                                </li>
                             ))}
-                        </div>
-                    ))}
-                    {repositories.length === 0 && <p className="dk-side-item dk-static dk-mute">None connected yet</p>}
+                        </ol>
+                    </>}
                 </div>
 
                 {user && (

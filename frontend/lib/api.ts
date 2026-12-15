@@ -25,13 +25,57 @@ export type ArtifactRequestScope =
     | { type: "THIS_WEEK" }
     | { type: "LAST_WEEK" }
     | { type: "LATEST" }
-    | { type: "DATE_RANGE"; from: string; to: string };
+    | { type: "DATE_RANGE"; from: string; to: string }
+    | { type: "CHANGE_SETS"; changeSetIds: string[] };
 export type CreateArtifactRequestInput = {
     repositoryId: string;
     artifactTypes: ArtifactType[];
     scope?: ArtifactRequestScope;
     instructions?: string | null;
+    /** IANA zone, so "today" and "this week" mean the user's day and week. */
+    timeZone?: string;
 };
+/** A calendar range in the user's zone: inclusive ISO dates, at most 31 days. */
+export type ActivityRange = { from: string; to: string; timeZone: string };
+/** One ChangeSet, shown to the user as a moment of work. */
+export type ActivityMoment = {
+    changeSetId: string;
+    headline: string;
+    commitCount: number;
+    fileCount: number;
+    additions: number;
+    deletions: number;
+    firstCommitAt: string;
+    lastCommitAt: string;
+    commits: Array<{ sha: string; message: string }>;
+    /** Every changed file is a dependency manifest or lockfile. */
+    routine: boolean;
+};
+export type RepositoryActivity = {
+    repository: { id: string; owner: string; name: string };
+    range: ActivityRange;
+    totals: { moments: number; commits: number; additions: number; deletions: number };
+    truncated: boolean;
+    /** Oldest first; every day in the range is present, even when empty. */
+    days: Array<{ date: string; moments: ActivityMoment[] }>;
+};
+export type ActivitySummary = {
+    range: ActivityRange;
+    repositories: Array<{ id: string; moments: number; commits: number; lastActivityAt: string | null }>;
+};
+/** A request in the "Recent" list. It may be a teammate's: requests are listed per repository, not per person. */
+export type ArtifactRequestHistoryItem = {
+    id: string;
+    repository: { id: string; owner: string; name: string };
+    /** The stored scope; for CHANGE_SETS it holds the full id list, so never display it. */
+    scope: ArtifactRequestScope | null;
+    artifactTypes: ArtifactType[];
+    status: ArtifactRequestStatus;
+    approvedTypes: ArtifactType[];
+    headline: string | null;
+    createdAt: string;
+};
+export type ArtifactRequestHistory = { items: ArtifactRequestHistoryItem[]; nextCursor: string | null };
 export type ArtifactCandidate = {
     id: string;
     artifactRequestId: string;
@@ -185,6 +229,22 @@ export function logout(): Promise<void> {
 
 export function createArtifactRequest(input: CreateArtifactRequestInput): Promise<ArtifactRequestCreated> {
     return apiRequest<ArtifactRequestCreated>("/api/artifact-requests", { method: "POST", body: JSON.stringify(input) });
+}
+
+function rangeQuery(range: ActivityRange): string {
+    return new URLSearchParams({ from: range.from, to: range.to, timeZone: range.timeZone }).toString();
+}
+
+export function getRepositoryActivity(repositoryId: string, range: ActivityRange): Promise<RepositoryActivity> {
+    return apiRequest<RepositoryActivity>(`/api/repositories/${encodeURIComponent(repositoryId)}/activity?${rangeQuery(range)}`);
+}
+
+export function getActivitySummary(range: ActivityRange): Promise<ActivitySummary> {
+    return apiRequest<ActivitySummary>(`/api/repositories/activity-summary?${rangeQuery(range)}`);
+}
+
+export function listArtifactRequests(limit = 8): Promise<ArtifactRequestHistory> {
+    return apiRequest<ArtifactRequestHistory>(`/api/artifact-requests?${new URLSearchParams({ limit: String(limit) })}`);
 }
 
 export function getArtifactRequest(artifactRequestId: string): Promise<ArtifactRequestDetail> {

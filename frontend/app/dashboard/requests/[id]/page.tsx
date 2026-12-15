@@ -9,6 +9,7 @@ import {
     discardCandidate,
     editCandidate,
     getArtifactRequest,
+    getRepositoryActivity,
     selectCandidate,
     type Artifact,
     type ArtifactCandidate,
@@ -19,7 +20,9 @@ import {
     type CurrentUser,
 } from "@/lib/api";
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
-import { arrangeProofs, characterCount, phaseLabel, requestPhase, roman, scopePhrase, scopeTitle, typeLimit, typeName, type RequestPhase } from "@/lib/presentation";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { ArchiveArrowDownIcon, Copy01Icon, NewTwitterIcon, PencilEdit01Icon, SignatureIcon } from "@hugeicons/core-free-icons";
+import { arrangeProofs, browserTimeZone, characterCount, lookupWindow, momentCount, momentLabel, requestHeading, requestPhase, roman, scopePhrase, statusLabel, typeLimit, typeName, type NamedMoment, type RequestPhase } from "@/lib/presentation";
 import { AppShell } from "@/components/desk/AppShell";
 import { Shimmer, Swap } from "@/components/desk/motion";
 
@@ -28,17 +31,22 @@ const terminal = (status: ArtifactRequestDetail["status"]) => status === "COMPLE
 const phaseTone: Record<RequestPhase, string> = { QUEUED: "run", DRAFTING: "run", READY: "ok", SIGNED: "ok", FAILED: "bad" };
 const STAGGER = [0, 40, 80];
 
+function Ico({ icon }: { icon: typeof SignatureIcon }) {
+    return <HugeiconsIcon icon={icon} size={15} aria-hidden="true" />;
+}
+
 type ProofProps = {
     candidate: ArtifactCandidate;
     number: number;
     actionable: boolean;
     artifact: Artifact | undefined;
     roles: Map<string, ChangeSetRole>;
+    names: Map<string, NamedMoment>;
     run: (operation: () => Promise<unknown>) => Promise<boolean>;
     requestId: string;
 };
 
-function Proof({ candidate, number, actionable, artifact, roles, run, requestId }: ProofProps) {
+function Proof({ candidate, number, actionable, artifact, roles, names, run, requestId }: ProofProps) {
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(candidate.content);
     const [busy, setBusy] = useState<"save" | "sign" | "discard" | null>(null);
@@ -86,8 +94,8 @@ function Proof({ candidate, number, actionable, artifact, roles, run, requestId 
                     {signed ? (
                         <>
                             <span className="dk-stamp">Signed off</span>
-                            <button type="button" className="dk-btn dk-btn-quiet m-press" onClick={() => void copy()}><Swap k={copied ? "copied" : "copy"}>{copied ? "Copied" : "Copy"}</Swap></button>
-                            {candidate.type === "X_POST" && <a className="dk-btn dk-btn-primary m-press" target="_blank" rel="noreferrer" href={`https://x.com/intent/post?text=${encodeURIComponent(finalText)}`}>Open in X</a>}
+                            <button type="button" className="dk-btn dk-btn-quiet m-press" onClick={() => void copy()}><Ico icon={Copy01Icon} /><Swap k={copied ? "copied" : "copy"}>{copied ? "Copied" : "Copy"}</Swap></button>
+                            {candidate.type === "X_POST" && <a className="dk-btn dk-btn-primary m-press" target="_blank" rel="noreferrer" href={`https://x.com/intent/post?text=${encodeURIComponent(finalText)}`}><Ico icon={NewTwitterIcon} />Open in X</a>}
                         </>
                     ) : !actionable ? null : editing ? (
                         <>
@@ -108,10 +116,10 @@ function Proof({ candidate, number, actionable, artifact, roles, run, requestId 
                     ) : (
                         <>
                             <button type="button" className="dk-btn dk-btn-primary m-press" disabled={busy !== null} onClick={() => void act("sign", () => selectCandidate(requestId, candidate.id))}>
-                                <Swap k={busy ?? "idle"}>{busy === "sign" ? "Signing…" : "Sign off"}</Swap>
+                                <Ico icon={SignatureIcon} /><Swap k={busy ?? "idle"}>{busy === "sign" ? "Signing…" : "Sign off"}</Swap>
                             </button>
-                            <button type="button" className="dk-btn dk-btn-quiet m-press" onClick={() => { setDraft(candidate.content); setEditing(true); }}>Edit</button>
-                            <button type="button" className="dk-btn dk-btn-text m-press" onClick={() => setConfirmDiscard(true)}>Set aside</button>
+                            <button type="button" className="dk-btn dk-btn-quiet m-press" onClick={() => { setDraft(candidate.content); setEditing(true); }}><Ico icon={PencilEdit01Icon} />Edit</button>
+                            <button type="button" className="dk-btn dk-btn-text m-press" onClick={() => setConfirmDiscard(true)}><Ico icon={ArchiveArrowDownIcon} />Set aside</button>
                         </>
                     )}
                 </div>
@@ -123,7 +131,8 @@ function Proof({ candidate, number, actionable, artifact, roles, run, requestId 
                         <span>
                             {reference.claim}
                             {reference.quote && <q>{reference.quote}</q>}
-                            <span className="dk-mono" title={reference.changeSetId}>change set {reference.changeSetId.slice(0, 8)}{roles.get(reference.changeSetId) === "SUPPORTING" ? " · supporting" : ""}</span>
+                            {/* The moment it came from, as you'd say it; context moments are marked as such. */}
+                            <span className="dk-note-from">{names.has(reference.changeSetId) ? momentLabel(names.get(reference.changeSetId)!) : "Earlier work"}{roles.get(reference.changeSetId) === "SUPPORTING" ? " · context" : ""}</span>
                         </span>
                     </li>
                 ))}
@@ -133,7 +142,7 @@ function Proof({ candidate, number, actionable, artifact, roles, run, requestId 
     );
 }
 
-function FormatSection({ type, request, roles, run }: { type: ArtifactType; request: ArtifactRequestDetail; roles: Map<string, ChangeSetRole>; run: ProofProps["run"] }) {
+function FormatSection({ type, request, roles, names, run }: { type: ArtifactType; request: ArtifactRequestDetail; roles: Map<string, ChangeSetRole>; names: Map<string, NamedMoment>; run: ProofProps["run"] }) {
     const [showSetAside, setShowSetAside] = useState(false);
     const [showOthers, setShowOthers] = useState(false);
     const candidates = request.candidates.filter(candidate => candidate.type === type);
@@ -163,7 +172,7 @@ function FormatSection({ type, request, roles, run }: { type: ArtifactType; requ
                 {proofs.map((proof, index) => (
                     <div key={proof.candidate.id} className="m-collapse m-rise" data-hidden={proof.hidden || undefined} inert={proof.hidden} style={{ "--d": `${STAGGER[index] ?? 120}ms` } as CSSProperties}>
                         <div>
-                            <Proof candidate={proof.candidate} number={proof.number} requestId={request.id} roles={roles} run={run} artifact={artifact}
+                            <Proof candidate={proof.candidate} number={proof.number} requestId={request.id} roles={roles} names={names} run={run} artifact={artifact}
                                 actionable={done && !artifact && proof.candidate.status === "READY"} />
                         </div>
                     </div>
@@ -243,16 +252,42 @@ export default function ProofsPage() {
         }
     }, [refresh, handleFailure]);
 
+    // Name the moments: the request returns ids only, so look them up in the activity of the 31 days up to it.
+    // If that call fails the page still works; notes then read "Earlier work".
+    const [names, setNames] = useState<Map<string, NamedMoment>>(new Map());
+    // Plain values as dependencies: polling refreshes the request object but not its moments, so look up once.
+    const repositoryOfRequest = request?.repositoryId;
+    const createdAt = request?.createdAt;
+    const hasMoments = Boolean(request?.changeSets.length);
+    useEffect(() => {
+        if (!repositoryOfRequest || !createdAt || !hasMoments) return;
+        let active = true;
+        const timeZone = browserTimeZone();
+        getRepositoryActivity(repositoryOfRequest, { ...lookupWindow(createdAt, timeZone), timeZone })
+            .then(activity => {
+                if (!active) return;
+                const found = new Map<string, NamedMoment>();
+                for (const day of activity.days) for (const moment of day.moments) found.set(moment.changeSetId, { headline: moment.headline, date: day.date, routine: moment.routine });
+                setNames(found);
+            })
+            .catch(() => { /* names are a nicety */ });
+        return () => { active = false; };
+    }, [repositoryOfRequest, createdAt, hasMoments]);
+
     const roles = useMemo(() => new Map((request?.changeSets ?? []).map(item => [item.id, item.role])), [request?.changeSets]);
     const repository = repositories.find(item => item.id === request?.repositoryId);
     const phase = request ? requestPhase(request.status, request.artifacts.length, request.artifactTypes.length) : null;
-    const title = request ? scopeTitle(request.scope) : "Proofs";
+    const targets = (request?.changeSets ?? []).filter(item => item.role === "TARGET").map(item => names.get(item.id));
+    const context = (request?.changeSets ?? []).filter(item => item.role === "SUPPORTING").length;
+    const heading = request ? requestHeading(request.scope, request.scope?.type === "CHANGE_SETS" ? request.scope.changeSetIds.map(id => names.get(id)) : targets) : { title: "Proofs", more: 0 };
     const changeSetCount = request?.changeSets.length ?? 0;
+    const momentsRead = changeSetCount - context;
+    const readFrom = `${momentCount(momentsRead)}${context ? `, ${context} more for context` : ""}`;
 
     return (
-        <AppShell user={user} repositories={repositories} current="proofs"
-            crumbs={<><Link href="/dashboard" className="m-press">Compose</Link><span aria-hidden="true">/</span><b>{repository ? `${repository.name} · ${title}` : title}</b></>}
-            end={phase ? <><span className="dk-dot" data-tone={phaseTone[phase]} /><Swap k={phase}>{phaseLabel[phase]}</Swap></> : undefined}>
+        <AppShell user={user} repositories={repositories} current="proofs" currentRequestId={requestId}
+            crumbs={<><Link href="/dashboard" className="m-press">Compose</Link><span aria-hidden="true">/</span><b>{repository ? `${repository.name} · ${heading.title}` : heading.title}</b></>}
+            end={phase ? <><span className="dk-dot" data-tone={phaseTone[phase]} /><Swap k={`${phase}:${request?.artifacts.length ?? 0}`}>{statusLabel(phase, request?.artifacts.length ?? 0, request?.artifactTypes.length ?? 0)}</Swap></> : undefined}>
             {loading && !request && <p className="dk-loading" role="status">Loading the proofs…</p>}
 
             {!loading && !request && (
@@ -267,9 +302,19 @@ export default function ProofsPage() {
             {request && phase && (
                 <div className="dk-doc">
                     <p className="dk-kicker">{repository ? `${repository.owner}/${repository.name}` : "Repository"}</p>
-                    <h1 className="dk-h2">{title}</h1>
+                    <h1 className="dk-h2">{heading.title}{heading.more > 0 && <span className="dk-h2-more"> and {heading.more} more</span>}</h1>
                     <dl className="dk-props">
-                        <dt>Range</dt><dd>{scopePhrase(request.scope)}</dd>
+                        {request.scope?.type === "CHANGE_SETS" ? (
+                            <><dt>From</dt><dd>
+                                <ul className="dk-from">
+                                    {request.scope.changeSetIds.map(id => (
+                                        <li key={id}>{names.has(id) ? momentLabel(names.get(id)!) : "Earlier work"}</li>
+                                    ))}
+                                </ul>
+                            </dd></>
+                        ) : (
+                            <><dt>Range</dt><dd>{scopePhrase(request.scope)}</dd></>
+                        )}
                         <dt>Formats</dt><dd>{request.artifactTypes.map(type => typeName[type]).join(", ")}</dd>
                         <dt>Note</dt><dd>{request.instructions || "—"}</dd>
                         <dt>Started</dt><dd>{new Date(request.createdAt).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</dd>
@@ -277,17 +322,17 @@ export default function ProofsPage() {
 
                     <section className="dk-agent" aria-live="polite" aria-label="Progress">
                         {phase === "QUEUED" && <Shimmer text="Queued — drafting starts in a moment" />}
-                        {phase === "DRAFTING" && <Shimmer text={`Reading ${changeSetCount} ${changeSetCount === 1 ? "change set" : "change sets"} and setting proofs`} />}
+                        {phase === "DRAFTING" && <Shimmer text={`Reading ${readFrom} and setting proofs`} />}
                         {phase === "FAILED" && request.candidates.length === 0 && <span>Drafting didn’t finish and no proofs were set. <Link href="/dashboard" className="dk-mute" style={{ textDecoration: "underline" }}>Start a new draft</Link>.</span>}
                         {(phase === "READY" || phase === "SIGNED" || (phase === "FAILED" && request.candidates.length > 0)) && (
-                            <span>Drafted from {changeSetCount} {changeSetCount === 1 ? "change set" : "change sets"}. Every claim cites its source.</span>
+                            <span>Drafted from {readFrom}. Every claim cites its source.</span>
                         )}
                         {!terminal(request.status) && <span className="dk-mono">Updates automatically</span>}
                     </section>
 
                     {error && <p role="alert" className="dk-alert">{error}</p>}
 
-                    {request.artifactTypes.map(type => <FormatSection key={type} type={type} request={request} roles={roles} run={run} />)}
+                    {request.artifactTypes.map(type => <FormatSection key={type} type={type} request={request} roles={roles} names={names} run={run} />)}
                 </div>
             )}
         </AppShell>
