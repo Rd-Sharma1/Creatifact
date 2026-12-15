@@ -1,54 +1,44 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+// Compose: the week as a calendar. Each day shows the moments (ChangeSets) that were pushed; you pick the ones to
+// write about and they collect in the bar as chips, which read back as a sentence and draft. Picks survive switching
+// weeks. The request names exactly what was picked (a CHANGE_SETS scope) and carries the user's time zone.
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Cancel01Icon, CheckmarkCircle02Icon } from "@hugeicons/core-free-icons";
 import {
     ApiClientError,
     AuthenticationRequiredError,
     apiUrl,
     createArtifactRequest,
-    type ArtifactRequestScope,
+    getRepositoryActivity,
+    type ActivityMoment,
     type ArtifactType,
     type AuthorizedRepository,
     type CurrentUser,
+    type RepositoryActivity,
 } from "@/lib/api";
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
-import { defaultRepositoryId, greeting, roman, scopePhrase } from "@/lib/presentation";
+import { browserTimeZone, dayLabel, defaultRepositoryId, localDate, momentCount, week, weekSpan, type WeekChoice } from "@/lib/presentation";
 import { AppShell } from "@/components/desk/AppShell";
-import { Swap } from "@/components/desk/motion";
-import { Picker } from "@/components/desk/Picker";
+import { Subtle, Swap } from "@/components/desk/motion";
+import "./compose.css";
 
 type PageState = "loading" | "ready" | "error";
-type ScopeChoice = ArtifactRequestScope["type"];
+type Picked = { moment: ActivityMoment; date: string };
 
-const scopeChoices: Array<{ value: ScopeChoice; label: string }> = [
-    { value: "LATEST", label: "your latest push" },
-    { value: "TODAY", label: "today" },
-    { value: "YESTERDAY", label: "yesterday" },
-    { value: "THIS_WEEK", label: "this week" },
-    { value: "LAST_WEEK", label: "last week" },
-    { value: "DATE_RANGE", label: "a date range" },
-];
-
-const steps = [
-    ["Reads the work", "Every push in that range, with its commits and diffs."],
-    ["Sets three proofs", "Each claim footnoted to the change it came from."],
-    ["Waits for you", "Edit, set aside or sign one off. Nothing posts on its own."],
-] as const;
-
+/** Generation reads at most this many picked moments as its subject (WorkHistoryRetriever's cap). */
+const TARGET_CAP = 12;
 const REMEMBERED_REPOSITORY = "creatifact:repository";
 
 function rememberedRepository(): string | null {
     try { return window.localStorage.getItem(REMEMBERED_REPOSITORY); } catch { return null; }
 }
 
-function todayInputValue(): string {
-    const date = new Date();
-    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-}
-
-function scopePayload(scope: ScopeChoice, from: string, to: string): ArtifactRequestScope {
-    return scope === "DATE_RANGE" ? { type: scope, from, to } : { type: scope };
+function Ico({ icon, size = 16 }: { icon: typeof Cancel01Icon; size?: number }) {
+    return <HugeiconsIcon icon={icon} size={size} aria-hidden="true" />;
 }
 
 export default function ComposePage() {
@@ -57,14 +47,16 @@ export default function ComposePage() {
     const [user, setUser] = useState<CurrentUser | null>(null);
     const [repositories, setRepositories] = useState<AuthorizedRepository[]>([]);
     const [repositoryId, setRepositoryId] = useState("");
-    const [artifactTypes, setArtifactTypes] = useState<ArtifactType[]>(["X_POST"]);
-    const [scope, setScope] = useState<ScopeChoice>("LATEST");
-    const [from, setFrom] = useState(todayInputValue);
-    const [to, setTo] = useState(todayInputValue);
-    const [instructions, setInstructions] = useState("");
-    const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [now] = useState(() => new Date());
+    const [timeZone] = useState(browserTimeZone);
+    const [today] = useState(() => localDate(new Date(), browserTimeZone()));
+    const [choice, setChoice] = useState<WeekChoice>("THIS_WEEK");
+    const [direction, setDirection] = useState<1 | -1>(1);
+    const [activity, setActivity] = useState<{ key: string; data: RepositoryActivity | null; error: string | null } | null>(null);
+    const [picked, setPicked] = useState<Map<string, Picked>>(new Map());
+    const [formats, setFormats] = useState<ArtifactType[]>(["X_POST"]);
+    const [note, setNote] = useState("");
+    const [submitting, setSubmitting] = useState(false);
 
     const loadWorkspace = useCallback(async () => {
         setState("loading");
@@ -87,60 +79,134 @@ export default function ComposePage() {
 
     useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
 
-    const repository = useMemo(() => repositories.find(item => item.id === repositoryId), [repositories, repositoryId]);
-    const rangeValid = scope !== "DATE_RANGE" || (Boolean(from) && Boolean(to) && from <= to);
-    const scopeLabel = scope === "DATE_RANGE"
-        ? (rangeValid ? scopePhrase({ type: "DATE_RANGE", from, to }) : "these dates")
-        : scopeChoices.find(choice => choice.value === scope)!.label;
-    const ready = Boolean(repository) && artifactTypes.length > 0 && rangeValid;
+    const shown = useMemo(() => week(choice, today), [choice, today]);
+    const thisWeek = useMemo(() => week("THIS_WEEK", today), [today]);
+    const lastWeek = useMemo(() => week("LAST_WEEK", today), [today]);
+    const key = `${repositoryId}:${shown.from}:${shown.to}`;
 
+    // The shown week's moments. Requests that come back late for a week you've left are dropped by the key.
+    useEffect(() => {
+        if (!repositoryId) return;
+        let active = true;
+        getRepositoryActivity(repositoryId, { from: shown.from, to: shown.to, timeZone })
+            .then(data => { if (active) setActivity({ key, data, error: null }); })
+            .catch(reason => {
+                if (!active) return;
+                if (reason instanceof AuthenticationRequiredError) { router.replace("/"); return; }
+                setActivity({ key, data: null, error: reason instanceof Error ? reason.message : "This week could not be loaded." });
+            });
+        return () => { active = false; };
+    }, [key, repositoryId, shown.from, shown.to, timeZone, router]);
+
+    const current = activity?.key === key ? activity : null;
+    const byDate = useMemo(() => new Map((current?.data?.days ?? []).map(day => [day.date, day.moments])), [current]);
+    const hasWork = (current?.data?.totals.moments ?? 0) > 0;
+    const repository = repositories.find(item => item.id === repositoryId);
+    const chosen = [...picked.values()];
+    const thisWeekWork = choice === "THIS_WEEK" && current?.data
+        ? current.data.days.flatMap(day => day.moments.filter(item => !item.routine).map(moment => ({ moment, date: day.date })))
+        : [];
+
+    // FLIP: a picked card's chip plays from where the card was into the bar, so you see where your pick went.
+    // Keyed by moment, so a flight is queued once however many times React runs the update.
+    const cardRefs = useRef(new Map<string, HTMLElement>());
+    const chipRefs = useRef(new Map<string, HTMLElement>());
+    const flying = useRef(new Map<string, DOMRect>());
+    useLayoutEffect(() => {
+        if (!flying.current.size) return;
+        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        // Measure every landing spot before any chip moves, so one flight never skews the next.
+        const flights = [...flying.current].flatMap(([id, from]) => {
+            const chip = chipRefs.current.get(id);
+            return chip ? [{ chip, from, to: chip.getBoundingClientRect() }] : [];
+        });
+        flying.current.clear();
+        for (const { chip, from, to } of flights) {
+            if (reduce) {
+                chip.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease" });
+                continue;
+            }
+            const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+            const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+            // 400ms on the drawer curve: long enough to follow with the eye, and it lands softly.
+            chip.animate([
+                { transform: `translate(${dx}px, ${dy}px) scale(0.92)`, opacity: 0.4 },
+                { transform: "translate(0, 0) scale(1)", opacity: 1 },
+            ], { duration: 400, easing: "cubic-bezier(0.32, 0.72, 0, 1)" });
+        }
+    });
+
+    function launch(id: string) {
+        const card = cardRefs.current.get(id);
+        if (card) flying.current.set(id, card.getBoundingClientRect());
+    }
+    function toggle(moment: ActivityMoment, date: string) {
+        setError(null);
+        if (!picked.has(moment.changeSetId)) launch(moment.changeSetId);
+        setPicked(currentPicks => {
+            const next = new Map(currentPicks);
+            if (next.has(moment.changeSetId)) next.delete(moment.changeSetId);
+            else next.set(moment.changeSetId, { moment, date });
+            return next;
+        });
+    }
+    function pickDay(date: string, allOn: boolean) {
+        setError(null);
+        const work = (byDate.get(date) ?? []).filter(item => !item.routine);
+        if (!allOn) for (const item of work) if (!picked.has(item.changeSetId)) launch(item.changeSetId);
+        setPicked(currentPicks => {
+            const next = new Map(currentPicks);
+            for (const item of work) {
+                if (allOn) next.delete(item.changeSetId);
+                else if (!next.has(item.changeSetId)) next.set(item.changeSetId, { moment: item, date });
+            }
+            return next;
+        });
+    }
+    function startWithThisWeek() {
+        setError(null);
+        for (const item of thisWeekWork) if (!picked.has(item.moment.changeSetId)) launch(item.moment.changeSetId);
+        setPicked(currentPicks => {
+            const next = new Map(currentPicks);
+            for (const item of thisWeekWork) if (!next.has(item.moment.changeSetId)) next.set(item.moment.changeSetId, item);
+            return next;
+        });
+    }
+    function switchWeek(next: WeekChoice) {
+        if (next === choice) return;
+        setDirection(next === "THIS_WEEK" ? 1 : -1);
+        setChoice(next);
+    }
     function chooseRepository(id: string) {
+        if (id === repositoryId) return;
         setRepositoryId(id);
+        setPicked(new Map());
+        setError(null);
         try { window.localStorage.setItem(REMEMBERED_REPOSITORY, id); } catch { /* storage unavailable: nothing to remember */ }
     }
-
-    // The note grows with its text instead of scrolling inside a box.
-    const noteRef = useRef<HTMLTextAreaElement>(null);
-    useLayoutEffect(() => {
-        const note = noteRef.current;
-        if (!note) return;
-        note.style.height = "auto";
-        note.style.height = `${note.scrollHeight}px`;
-    }, [instructions, state]);
-
-    function toggleType(type: ArtifactType) {
-        setArtifactTypes(current => current.includes(type) ? current.filter(item => item !== type) : [...current, type]);
+    function toggleFormat(type: ArtifactType) {
+        setFormats(currentFormats => currentFormats.includes(type) ? currentFormats.filter(item => item !== type) : [...currentFormats, type]);
     }
 
     async function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (!ready) {
-            if (!rangeValid) setError("Choose a valid date range. The end date must be on or after the start date.");
-            return;
-        }
+        if (!chosen.length || !formats.length || !repository) return;
         setSubmitting(true);
         setError(null);
         try {
             const created = await createArtifactRequest({
                 repositoryId,
-                artifactTypes,
-                scope: scopePayload(scope, from, to),
-                instructions: instructions.trim() || undefined,
+                artifactTypes: formats,
+                scope: { type: "CHANGE_SETS", changeSetIds: chosen.map(item => item.moment.changeSetId) },
+                instructions: note.trim() || undefined,
+                timeZone,
             });
             router.push(`/dashboard/requests/${encodeURIComponent(created.id)}`);
         } catch (reason) {
-            if (reason instanceof AuthenticationRequiredError) {
-                router.replace("/");
-                return;
-            }
-            if (reason instanceof ApiClientError && reason.code === "EMPTY_SCOPE") {
-                const name = repository?.name ?? "this repository";
-                setError(scope === "LATEST"
-                    ? `Creatifact hasn’t seen a push to ${name} yet. Push to it, or pick another repository.`
-                    : `Nothing was pushed to ${name} ${scope === "DATE_RANGE" ? `during ${scopeLabel}` : scopeLabel}. Try a wider range or another repository.`);
-            } else {
-                setError(reason instanceof Error ? reason.message : "The request could not be created.");
-            }
+            if (reason instanceof AuthenticationRequiredError) { router.replace("/"); return; }
+            setError(reason instanceof ApiClientError && reason.code === "NOT_FOUND"
+                ? `Some of that work is no longer in ${repository.name}. Pick again from the week.`
+                : reason instanceof Error ? reason.message : "The request could not be created.");
             setSubmitting(false);
         }
     }
@@ -171,57 +237,95 @@ export default function ComposePage() {
             )}
 
             {state === "ready" && user && repository && (
-                <div className="dk-desk m-fade">
-                    <p className="dk-kicker">{now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</p>
-                    <h1 className="dk-h2">{greeting(now.getHours())}, {user.githubName}.</h1>
-                    <p className="dk-standfirst">Say what you want to share. Creatifact reads what you pushed and drafts proofs you can sign.</p>
-
-                    <form className="dk-compose" onSubmit={submit} aria-label="New request">
-                        <div className="dk-sentence">
-                            Write{" "}
-                            <button type="button" className="dk-slot" aria-pressed={artifactTypes.includes("X_POST")} onClick={() => toggleType("X_POST")}>an X post</button>
-                            {" "}and{" "}
-                            <button type="button" className="dk-slot" aria-pressed={artifactTypes.includes("LINKEDIN_POST")} onClick={() => toggleType("LINKEDIN_POST")}>a LinkedIn post</button>
-                            {" "}about{" "}
-                            <Picker label="Time range" value={scope} onChange={value => setScope(value as ScopeChoice)}
-                                options={scopeChoices.map(choice => ({ value: choice.value, label: choice.label }))}>
-                                {scopeLabel}
-                            </Picker>
-                            {" "}in{" "}
-                            <Picker label="Repository" value={repositoryId} onChange={chooseRepository} searchPlaceholder="Find a repository"
-                                options={repositories.map(item => ({ value: item.id, label: item.name, group: item.owner }))}>
-                                {repository.name}
-                            </Picker>.
+                <div className="bd m-fade">
+                    <header className="bd-head">
+                        <div>
+                            <h1 className="bd-title">What did you ship?</h1>
+                            <p className="bd-lede">Tap the work you want in the post. It collects below.</p>
                         </div>
-
-                        <div className="m-collapse" data-hidden={scope !== "DATE_RANGE" || undefined} inert={scope !== "DATE_RANGE"}>
-                            <div>
-                                <div className="dk-range">
-                                    <label>From<input className="dk-field" type="date" required={scope === "DATE_RANGE"} value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} /></label>
-                                    <span className="dk-range-dash" aria-hidden="true">–</span>
-                                    <label>To<input className="dk-field" type="date" required={scope === "DATE_RANGE"} value={to} min={from || undefined} onChange={event => setTo(event.target.value)} /></label>
-                                </div>
-                            </div>
-                        </div>
-
-                        <textarea ref={noteRef} className="dk-note" rows={1} value={instructions} onChange={event => setInstructions(event.target.value)}
-                            placeholder="Anything to emphasise? The authentication trade-off, say." aria-label="A note for the drafts (optional)" />
-
-                        {error && <p role="alert" className="dk-alert m-fade">{error}</p>}
-
-                        <div className="dk-compose-foot">
-                            <button type="submit" className="dk-btn dk-btn-primary dk-btn-lg m-press" disabled={!ready || submitting}>
-                                <Swap k={submitting ? "busy" : "idle"}>{submitting ? "Starting the draft…" : "Draft the proofs"}</Swap>
+                        <div className="bd-weeks" role="tablist" aria-label="Week">
+                            <span className="bd-weeks-pill" data-at={choice === "THIS_WEEK" ? 1 : 0} aria-hidden="true" />
+                            <button type="button" role="tab" aria-selected={choice === "LAST_WEEK"} className="bd-week m-press" onClick={() => switchWeek("LAST_WEEK")}>
+                                <span>Last week</span><span className="bd-week-dates">{weekSpan(lastWeek.from, lastWeek.to)}</span>
                             </button>
-                            <p className="dk-fine">{artifactTypes.length === 0 ? "Pick at least one format." : "Nothing posts until you sign off."}</p>
+                            <button type="button" role="tab" aria-selected={choice === "THIS_WEEK"} className="bd-week m-press" onClick={() => switchWeek("THIS_WEEK")}>
+                                <span>This week</span><span className="bd-week-dates">{weekSpan(thisWeek.days[0]!, thisWeek.days[6]!)}</span>
+                            </button>
                         </div>
-                    </form>
+                    </header>
 
-                    <ol className="dk-next" aria-label="What happens next">
-                        {steps.map(([title, body], index) => (
-                            <li key={title}><span className="dk-roman">{roman(index + 1)}.</span><b>{title}</b><p>{body}</p></li>
-                        ))}
-                    </ol>
+                    {current?.error && <p role="alert" className="dk-alert">{current.error}</p>}
+
+                    {/* Keyed by week and repository: the days slide in from the side they are on. */}
+                    <div key={key} className="bd-board" style={{ "--dir": direction } as CSSProperties} aria-busy={!current || undefined}>
+                        {shown.days.map((date, index) => {
+                            const label = dayLabel(date);
+                            const moments = byDate.get(date) ?? [];
+                            const future = date > today;
+                            const work = moments.filter(item => !item.routine);
+                            const allOn = work.length > 0 && work.every(item => picked.has(item.changeSetId));
+                            return (
+                                <section key={date} className="bd-col" data-today={date === today || undefined} data-future={future || undefined} style={{ "--i": index } as CSSProperties} aria-label={`${label.weekday} ${label.short}`}>
+                                    <header className="bd-col-head">
+                                        <b>{label.weekday}</b><span>{label.short}</span>
+                                        {work.length > 1 && <button type="button" className="bd-col-all m-press" onClick={() => pickDay(date, allOn)}>{allOn ? "None" : "All"}</button>}
+                                    </header>
+                                    {current?.data && !future && moments.length === 0 && <p className="bd-none">Nothing pushed</p>}
+                                    {moments.map(item => {
+                                        const on = picked.has(item.changeSetId);
+                                        return (
+                                            <button key={item.changeSetId} ref={element => { if (element) cardRefs.current.set(item.changeSetId, element); else cardRefs.current.delete(item.changeSetId); }}
+                                                type="button" className="bd-card m-press" data-routine={item.routine || undefined} aria-pressed={on} onClick={() => toggle(item, date)}>
+                                                <span className="bd-card-check"><Ico icon={CheckmarkCircle02Icon} /></span>
+                                                <span className="bd-card-title">{item.routine ? "Housekeeping" : item.headline}</span>
+                                                <span className="bd-card-meta">{item.routine ? item.headline : `${item.commitCount} ${item.commitCount === 1 ? "commit" : "commits"}`}</span>
+                                                {!item.routine && <span className="bd-card-lines"><i className="bd-add">+{item.additions}</i> <i className="bd-del">−{item.deletions}</i></span>}
+                                            </button>
+                                        );
+                                    })}
+                                </section>
+                            );
+                        })}
+                    </div>
+                    {current?.data && !hasWork && <p className="bd-quiet">Nothing was pushed to {repository.name} {choice === "THIS_WEEK" ? "this week" : "last week"}.</p>}
+                    {current?.data?.truncated && <p className="bd-quiet">This week has more than Creatifact can show at once; the newest are here.</p>}
+
+                    <form className="bd-bar" onSubmit={submit} aria-label="New request">
+                        {chosen.length === 0 ? (
+                            <div className="bd-bar-empty">
+                                <span className="bd-bar-hint">Nothing picked yet.</span>
+                                {thisWeekWork.length > 0 && <button type="button" className="dk-btn dk-btn-quiet m-press" onClick={startWithThisWeek}>Start with all of this week’s work</button>}
+                            </div>
+                        ) : (
+                            <>
+                                <ul className="bd-chips" aria-label="Picked work">
+                                    {chosen.map(({ moment, date }) => (
+                                        <li key={moment.changeSetId} ref={element => { if (element) chipRefs.current.set(moment.changeSetId, element); else chipRefs.current.delete(moment.changeSetId); }} className="bd-chip">
+                                            <span className="bd-chip-day">{dayLabel(date).weekday}</span>
+                                            <span className="bd-chip-title">{moment.routine ? "Housekeeping" : moment.headline}</span>
+                                            <button type="button" className="bd-chip-x m-press" aria-label={`Take out ${moment.headline}`} onClick={() => toggle(moment, date)}><Ico icon={Cancel01Icon} size={12} /></button>
+                                        </li>
+                                    ))}
+                                </ul>
+                                <div className="bd-bar-row">
+                                    <div className="bd-bar-sentence">
+                                        Write{" "}
+                                        <button type="button" className="dk-slot" aria-pressed={formats.includes("X_POST")} onClick={() => toggleFormat("X_POST")}>an X post</button>
+                                        {" "}and{" "}
+                                        <button type="button" className="dk-slot" aria-pressed={formats.includes("LINKEDIN_POST")} onClick={() => toggleFormat("LINKEDIN_POST")}>a LinkedIn post</button>
+                                        {" "}about <b className="bd-count"><Subtle value={chosen.length} /> {momentCount(chosen.length).split(" ")[1]}</b> in {repository.name}.
+                                    </div>
+                                    <input className="bd-note" value={note} onChange={event => setNote(event.target.value)} placeholder="Anything to emphasise?" aria-label="A note for the drafts (optional)" />
+                                    <button type="submit" className="dk-btn dk-btn-primary dk-btn-lg m-press" disabled={!formats.length || submitting}>
+                                        <Swap k={submitting ? "busy" : "idle"}>{submitting ? "Starting the draft…" : "Draft the proofs"}</Swap>
+                                    </button>
+                                </div>
+                                {formats.length === 0 && <p className="bd-cap">Pick at least one format.</p>}
+                                {chosen.length > TARGET_CAP && <p className="bd-cap">Drafts focus on {TARGET_CAP} moments at most; the rest add context.</p>}
+                            </>
+                        )}
+                        {error && <p role="alert" className="dk-alert">{error}</p>}
+                    </form>
                 </div>
             )}
         </AppShell>

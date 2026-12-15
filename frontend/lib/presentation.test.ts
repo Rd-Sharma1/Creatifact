@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ArtifactCandidate } from "./api.js";
-import { arrangeProofs, characterCount, defaultRepositoryId, greeting, groupByOwner, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
+import { addDays, arrangeProofs, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
 
 function candidate(id: string, ordinal: number, status: ArtifactCandidate["status"]): ArtifactCandidate {
     return {
@@ -109,5 +109,52 @@ describe("defaultRepositoryId", () => {
         assert.equal(defaultRepositoryId(repositories, "gone"), "a");
         assert.equal(defaultRepositoryId(repositories, null), "a");
         assert.equal(defaultRepositoryId([], "a"), "");
+    });
+});
+
+describe("weeks", () => {
+    it("starts weeks on Monday and stops this week at today", () => {
+        assert.equal(mondayOf("2026-12-11"), "2026-12-07");
+        assert.equal(mondayOf("2026-12-07"), "2026-12-07");
+        assert.equal(mondayOf("2026-12-13"), "2026-12-07");
+        assert.deepEqual(week("THIS_WEEK", "2026-12-11"), { days: ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"], from: "2026-12-07", to: "2026-12-11" });
+        const last = week("LAST_WEEK", "2026-12-11");
+        assert.equal(last.from, "2026-11-30");
+        assert.equal(last.to, "2026-12-06");
+    });
+
+    it("reads the calendar in the user's zone", () => {
+        const instant = new Date("2026-12-10T23:30:00Z");
+        assert.equal(localDate(instant, "UTC"), "2026-12-10");
+        assert.equal(localDate(instant, "Asia/Kolkata"), "2026-12-11");
+        assert.equal(addDays("2026-12-31", 1), "2027-01-01");
+    });
+
+    it("labels days and spans", () => {
+        assert.deepEqual(dayLabel("2026-12-07"), { weekday: "Mon", short: "7 Dec" });
+        assert.equal(weekSpan("2026-12-07", "2026-12-13"), "7 – 13 Dec");
+        assert.equal(weekSpan("2026-11-30", "2026-12-06"), "30 Nov – 6 Dec");
+    });
+});
+
+describe("recent requests", () => {
+    const base = { id: "r", repository: { id: "a", owner: "o", name: "api" }, scope: null, artifactTypes: ["X_POST" as const], approvedTypes: [], headline: "Renew sessions", createdAt: "2026-12-11T12:00:00Z" };
+    const now = new Date("2026-12-11T15:00:00Z");
+
+    it("says status in words", () => {
+        assert.equal(historyStatus({ ...base, status: "GENERATING" }, now), "drafting…");
+        assert.equal(historyStatus({ ...base, status: "FAILED" }, now), "didn’t finish");
+        assert.equal(historyStatus({ ...base, status: "COMPLETED" }, now), "3h ago");
+        assert.equal(relativeTime("2026-12-10T12:00:00Z", now), "yesterday");
+    });
+
+    it("titles a request by its headline", () => {
+        assert.equal(historyTitle({ ...base, status: "COMPLETED" }), "Renew sessions");
+        assert.equal(historyTitle({ ...base, status: "FAILED", headline: null }), "Draft that didn’t finish");
+    });
+
+    it("words a picked-moments scope as a count", () => {
+        assert.equal(scopePhrase({ type: "CHANGE_SETS", changeSetIds: ["a", "b", "c"] }), "3 moments");
+        assert.equal(scopeTitle({ type: "CHANGE_SETS", changeSetIds: ["a"] }), "1 moment");
     });
 });

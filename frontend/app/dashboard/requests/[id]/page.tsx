@@ -250,7 +250,7 @@ export default function ProofsPage() {
     const changeSetCount = request?.changeSets.length ?? 0;
 
     return (
-        <AppShell user={user} repositories={repositories} current="proofs"
+        <AppShell user={user} repositories={repositories} current="proofs" currentRequestId={requestId}
             crumbs={<><Link href="/dashboard" className="m-press">Compose</Link><span aria-hidden="true">/</span><b>{repository ? `${repository.name} · ${title}` : title}</b></>}
             end={phase ? <><span className="dk-dot" data-tone={phaseTone[phase]} /><Swap k={phase}>{phaseLabel[phase]}</Swap></> : undefined}>
             {loading && !request && <p className="dk-loading" role="status">Loading the proofs…</p>}

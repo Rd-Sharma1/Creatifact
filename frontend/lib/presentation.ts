@@ -1,4 +1,4 @@
-import type { ArtifactCandidate, ArtifactRequestScope, ArtifactRequestStatus, ArtifactType } from "./api";
+import type { ArtifactCandidate, ArtifactRequestHistoryItem, ArtifactRequestScope, ArtifactRequestStatus, ArtifactType } from "./api";
 
 export const typeName: Record<ArtifactType, string> = { X_POST: "X post", LINKEDIN_POST: "LinkedIn post" };
 export const typeLimit: Record<ArtifactType, number> = { X_POST: 280, LINKEDIN_POST: 3000 };
@@ -36,10 +36,15 @@ export function scopePhrase(scope: ArtifactRequestScope | null): string {
         case "THIS_WEEK": return "this week";
         case "LAST_WEEK": return "last week";
         case "DATE_RANGE": return scope.from === scope.to ? shortDate(scope.from) : `${shortDate(scope.from)} – ${shortDate(scope.to)}`;
+        case "CHANGE_SETS": return momentCount(scope.changeSetIds.length);
     }
 }
 
-/** The scope as a heading: "This week", "Latest push", "Dec 8 – Dec 12". */
+export function momentCount(count: number): string {
+    return `${count} ${count === 1 ? "moment" : "moments"}`;
+}
+
+/** The scope as a heading: "This week", "Latest push", "Dec 8 – Dec 12", "4 moments". */
 export function scopeTitle(scope: ArtifactRequestScope | null): string {
     if (!scope || scope.type === "LATEST") return "Latest push";
     const phrase = scopePhrase(scope);
@@ -106,4 +111,79 @@ export function groupByOwner<T extends { owner: string }>(repositories: readonly
 export function defaultRepositoryId(repositories: readonly { id: string }[], rememberedId: string | null): string {
     if (rememberedId && repositories.some(repository => repository.id === rememberedId)) return rememberedId;
     return repositories[0]?.id ?? "";
+}
+
+/* ---------- Weeks, in the user's time zone ---------- */
+
+/** The browser's IANA zone, falling back to UTC. Sent with requests so "this week" is the user's week. */
+export function browserTimeZone(): string {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }
+}
+
+/** `YYYY-MM-DD` for an instant as the calendar reads in `timeZone`. */
+export function localDate(at: Date, timeZone: string): string {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+}
+
+export function addDays(isoDate: string, days: number): string {
+    const d = new Date(`${isoDate}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+}
+
+/** The Monday of the week holding `isoDate` (weeks start on Monday). */
+export function mondayOf(isoDate: string): string {
+    const weekday = (new Date(`${isoDate}T12:00:00Z`).getUTCDay() + 6) % 7;
+    return addDays(isoDate, -weekday);
+}
+
+export type WeekChoice = "THIS_WEEK" | "LAST_WEEK";
+
+/** The seven days of a week and the range to ask the API for (this week stops at today). */
+export function week(choice: WeekChoice, today: string): { days: string[]; from: string; to: string } {
+    const monday = choice === "THIS_WEEK" ? mondayOf(today) : addDays(mondayOf(today), -7);
+    const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+    return { days, from: monday, to: choice === "THIS_WEEK" ? today : days[6]! };
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** "Mon", "7 Dec" for a `YYYY-MM-DD` date, without shifting it through a time zone. */
+export function dayLabel(isoDate: string): { weekday: string; short: string } {
+    const [, month, day] = isoDate.split("-").map(Number);
+    const weekday = (new Date(`${isoDate}T12:00:00Z`).getUTCDay() + 6) % 7;
+    return { weekday: WEEKDAYS[weekday]!, short: `${day} ${MONTHS[month! - 1]}` };
+}
+
+/** "7 – 13 Dec", or "30 Nov – 6 Dec" across a month. */
+export function weekSpan(from: string, to: string): string {
+    const a = dayLabel(from).short.split(" ");
+    const b = dayLabel(to).short;
+    return a[1] === b.split(" ")[1] ? `${a[0]} – ${b}` : `${dayLabel(from).short} – ${b}`;
+}
+
+/* ---------- The Recent list ---------- */
+
+export function relativeTime(iso: string, now: Date): string {
+    const minutes = Math.round((now.getTime() - Date.parse(iso)) / 60_000);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes}m ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.round(hours / 24);
+    return days === 1 ? "yesterday" : `${days}d ago`;
+}
+
+/** A Recent item's title: the headline of what it was about. */
+export function historyTitle(item: ArtifactRequestHistoryItem): string {
+    if (item.headline) return item.headline;
+    return item.status === "FAILED" ? "Draft that didn’t finish" : "Untitled draft";
+}
+
+/** Status in words, never a coloured dot: "drafting…", "didn’t finish", or when it was made. */
+export function historyStatus(item: ArtifactRequestHistoryItem, now: Date): string {
+    if (item.status === "PENDING" || item.status === "GENERATING") return "drafting…";
+    if (item.status === "FAILED") return "didn’t finish";
+    return relativeTime(item.createdAt, now);
 }
