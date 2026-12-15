@@ -7,13 +7,14 @@
 // Backgrounds are the taste skill's grounds, dealt by its pick.mjs and loaded unedited from public/taste/backgrounds.css:
 // topglow under the nav, a field behind the citations, a tinted band at the close. Each band's ground melts into the page.
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Calendar03Icon, CheckmarkCircle02Icon, File01Icon, GitCommitIcon, GithubIcon, Linkedin01Icon, LockKeyIcon, NewTwitterIcon, PauseIcon, PencilEdit01Icon, PlayIcon, QuoteDownIcon, Sent02Icon, StickyNote01Icon, UserCheck01Icon } from "@hugeicons/core-free-icons";
 import { Stage } from "@/components/stageshow/stage";
 import type { Act } from "@/components/stageshow/act";
 import type { Rect } from "@/components/stageshow/measure";
 import { Bar, Window } from "@/components/stageshow/window";
 import { Swap } from "@/components/stageshow/motion/Swap";
+import { useReducedMotion } from "@/components/stageshow/reduced-motion";
 import { ConnectLabel, DiffView, Enter, Footer, Ico, MarginNotes, Nav, PostText, Stamp, Sup, notes, post, postLength, signInHref } from "./parts";
 import "./landing.css";
 
@@ -100,7 +101,7 @@ function NextLink({ href, children }: { href: string; children: ReactNode }) {
 }
 
 export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onSignIn: () => void }) {
-    const [citation, setCitation] = useState(1);
+    const cite = useCitations();
     const [open, setOpen] = useState<number | null>(0);
     return (
         <div className="lp dm" id="top">
@@ -161,20 +162,24 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
                     <Kicker n="02">Citations</Kicker>
                     <h2 className="lp-h2">Every claim points to the line it came from.</h2>
                     <p className="lp-lede">Each footnote quotes your commits word for word. Point at a number to see its line; a draft that can’t quote its claims is rejected before you see it.</p>
-                    <ol className="dm-cite-notes">
+                    <ol className="dm-cite-notes" {...cite.hold}>
                         {notes.map(note => (
-                            <li key={note.n} data-active={citation === note.n || undefined} onPointerEnter={() => setCitation(note.n)}>
+                            <li key={note.n} data-active={cite.active === note.n || undefined} onPointerEnter={() => cite.point(note.n)}>
                                 <span className="lp-num">{note.n}</span>{note.claim}
                             </li>
                         ))}
                     </ol>
                     <NextLink href="#reads">See what it reads</NextLink>
                 </div>
-                <div className="dm-cite-figure">
-                    <p className="dm-cite-post"><PostText active={citation} onHover={n => n && setCitation(n)} /></p>
+                <div className="dm-cite-figure" ref={cite.figure}>
+                    <p className="dm-cite-post" {...cite.hold}><PostText active={cite.active} onHover={cite.point} /></p>
                     <div className="dm-cite-diff">
-                        <p className="dm-cite-commit"><Ico icon={GitCommitIcon} size={15} />b4e091d · Renew sessions in middleware</p>
-                        <DiffView active={citation} onHover={n => n && setCitation(n)} />
+                        {/* The pause sits outside the parts that hold on hover, so Play resumes under a resting pointer. */}
+                        <div className="dm-cite-commit">
+                            <Ico icon={GithubIcon} size={15} /><span>relay-api</span>
+                            {cite.moves && <PauseButton paused={cite.paused} onToggle={cite.toggle} what="citations" className="dm-cite-pause" />}
+                        </div>
+                        <div {...cite.hold}><DiffView active={cite.active} onHover={cite.point} /></div>
                     </div>
                 </div>
             </Band>
@@ -233,6 +238,56 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
     );
 }
 
+/** How long each citation stays lit before the next one: time to find the number, then its line. */
+const CITATION_DWELL = 3200;
+
+/**
+ * Steps through the citations while the figure is on screen. The reader comes first: pointing at one picks it and holds
+ * there, and the steps go on from it a full dwell after the pointer leaves. Reduced motion never steps.
+ */
+function useCitations() {
+    const figure = useRef<HTMLDivElement>(null);
+    const [active, setActive] = useState(1);
+    const [held, setHeld] = useState(false);
+    const [paused, setPaused] = useState(false);
+    const [visible, setVisible] = useState(false);
+    const moves = !useReducedMotion();
+
+    useEffect(() => {
+        const element = figure.current;
+        if (!element) return;
+        const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: 0.4 });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    const running = moves && visible && !held && !paused;
+    useEffect(() => {
+        if (!running) return;
+        const timer = setTimeout(() => setActive(n => n % notes.length + 1), CITATION_DWELL);
+        return () => clearTimeout(timer);
+    }, [running, active]);
+
+    return {
+        figure, active, moves, paused,
+        point: (n: number | null) => { if (n) setActive(n); },
+        toggle: () => setPaused(value => !value),
+        hold: { onPointerEnter: () => setHeld(true), onPointerLeave: () => setHeld(false) },
+    };
+}
+
+function PauseButton({ paused, onToggle, what, className, style }: { paused: boolean; onToggle: () => void; what: string; className?: string; style?: CSSProperties }) {
+    return (
+        <button type="button" className={["dm-pause m-press", className].filter(Boolean).join(" ")} aria-pressed={paused} onClick={onToggle} style={style}>
+            <span className="t-icon-swap" data-state={paused ? "b" : "a"} aria-hidden="true">
+                <span className="t-icon" data-icon="a"><Ico icon={PauseIcon} size={13} /></span>
+                <span className="t-icon" data-icon="b"><Ico icon={PlayIcon} size={13} /></span>
+            </span>
+            <Swap id={paused ? "play" : "pause"} duration={150}>{`${paused ? "Play" : "Pause"} ${what}`}</Swap>
+        </button>
+    );
+}
+
 function Walkthrough() {
     // Anything that loops past five seconds gets a pause. Paused, the stage rests on its poster: the signed draft.
     const [paused, setPaused] = useState(false);
@@ -254,14 +309,8 @@ function Walkthrough() {
                         </div>
                     </Window>
                     {/* On the sidebar's empty foot (filler), right beside the motion it controls. */}
-                    <button type="button" className="dm-pause m-press" aria-pressed={paused} onClick={() => setPaused(value => !value)}
-                        style={{ left: layout === "wide" ? 40 : 36, top: layout === "wide" ? 500 : 520 }}>
-                        <span className="t-icon-swap" data-state={paused ? "b" : "a"} aria-hidden="true">
-                            <span className="t-icon" data-icon="a"><Ico icon={PauseIcon} size={13} /></span>
-                            <span className="t-icon" data-icon="b"><Ico icon={PlayIcon} size={13} /></span>
-                        </span>
-                        <Swap id={paused ? "play" : "pause"} duration={150}>{paused ? "Play demo" : "Pause demo"}</Swap>
-                    </button>
+                    <PauseButton paused={paused} onToggle={() => setPaused(value => !value)} what="demo"
+                        style={{ left: layout === "wide" ? 40 : 36, top: layout === "wide" ? 500 : 520 }} />
                     <span data-target="rest" style={{ position: "absolute", left: layout === "wide" ? 600 : 300, top: layout === "wide" ? 545 : 525 }} />
                 </>
             )}

@@ -54,7 +54,9 @@
 .lp-sup { margin: 0 2px 0 1px; padding: 0 3px; border-radius: 4px; color: var(--cite); font-family: var(--font-inter), sans-serif; font-size: 0.55em; font-weight: 600; transition: background-color 150ms ease, color 150ms ease; }
 .lp-sup[data-active] { background: color-mix(in oklab, var(--accent) 22%, transparent); color: var(--cite); }
 .lp-diff { padding: 10px 0; font-family: var(--font-geist-mono), monospace; font-size: 12.5px; line-height: 1.75; }
-.lp-diff-file { margin: 6px 16px 4px; color: var(--mute); font-size: 11.5px; }
+.lp-diff-file { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; margin: 6px 16px 4px; color: var(--mute); font-size: 11.5px; }
+/* Which piece of work the file came from, in the notes' own words. On a phone it wraps under the path. */
+.lp-diff-from { color: var(--mute); font-family: var(--font-inter), sans-serif; }
 .lp-diff-file:not(:first-child) { margin-top: 14px; }
 .lp-diff-line { display: grid; grid-template-columns: 32px 16px 1fr; padding-right: 16px; white-space: pre; }
 .lp-diff-line[data-kind="add"] { background: var(--add); }
@@ -261,10 +263,12 @@ html:has(.lp.dm) { scroll-behavior: smooth; }
 .dm-list li { display: grid; grid-template-columns: 32px 1fr; align-items: start; gap: 14px; }
 .dm-list .dm-chip { --chip: 30px; margin-top: 1px; }
 .dm-cite-commit { display: flex; align-items: center; gap: 8px; }
-.dm-cite-commit .dm-ico { color: var(--accent); }
+.dm-cite-commit > .dm-ico { flex: none; color: var(--accent); }
+.dm-cite-commit > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dm-faq-caret { display: inline-grid; place-items: center; }
 .dm-new { display: inline-flex; align-items: center; gap: 6px; }
 .dm-pause { gap: 5px; }
+.dm-cite-pause { position: static; flex: none; margin: -3px -4px -3px auto; font-family: var(--font-inter), sans-serif; }
 .dm-btn-down .dm-ico { transition: transform 200ms var(--ease-smooth); }
 @media (hover: hover) and (pointer: fine) { .dm-btn-down:hover .dm-ico { transform: translateY(2px); } }
 
