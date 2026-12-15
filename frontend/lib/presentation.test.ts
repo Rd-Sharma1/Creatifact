@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ArtifactCandidate } from "./api.js";
-import { addDays, arrangeProofs, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
+import { addDays, arrangeProofs, lookupWindow, momentLabel, requestHeading, statusLabel, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
 
 function candidate(id: string, ordinal: number, status: ArtifactCandidate["status"]): ArtifactCandidate {
     return {
@@ -156,5 +156,32 @@ describe("recent requests", () => {
     it("words a picked-moments scope as a count", () => {
         assert.equal(scopePhrase({ type: "CHANGE_SETS", changeSetIds: ["a", "b", "c"] }), "3 moments");
         assert.equal(scopeTitle({ type: "CHANGE_SETS", changeSetIds: ["a"] }), "1 moment");
+    });
+});
+
+describe("naming a request's moments", () => {
+    const renew = { headline: "Renew sessions in middleware", date: "2026-12-08", routine: false };
+    const bump = { headline: "Update dependencies", date: "2026-12-09", routine: true };
+
+    it("labels a moment by day and headline, never by id", () => {
+        assert.equal(momentLabel(renew), "Tue · Renew sessions in middleware");
+        assert.equal(momentLabel(bump), "Wed · Housekeeping");
+    });
+
+    it("heads a picked-moments request with its first real moment and a count", () => {
+        const scope = { type: "CHANGE_SETS" as const, changeSetIds: ["a", "b", "c"] };
+        assert.deepEqual(requestHeading(scope, [bump, renew, undefined]), { title: "Renew sessions in middleware", more: 2 });
+        assert.deepEqual(requestHeading(scope, [undefined, undefined, undefined]), { title: "3 moments", more: 0 });
+        assert.deepEqual(requestHeading({ type: "THIS_WEEK" }, []), { title: "This week", more: 0 });
+    });
+
+    it("looks moments up in the 31 days up to the request, in the user's zone", () => {
+        assert.deepEqual(lookupWindow("2026-12-15T23:30:00Z", "Asia/Kolkata"), { from: "2026-11-16", to: "2026-12-16" });
+    });
+
+    it("says how many formats are signed", () => {
+        assert.equal(statusLabel("READY", 1, 2), "1 of 2 signed");
+        assert.equal(statusLabel("READY", 0, 2), "Ready to sign");
+        assert.equal(statusLabel("SIGNED", 2, 2), "Signed off");
     });
 });

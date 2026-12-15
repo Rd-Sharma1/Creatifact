@@ -187,3 +187,39 @@ export function historyStatus(item: ArtifactRequestHistoryItem, now: Date): stri
     if (item.status === "FAILED") return "didn’t finish";
     return relativeTime(item.createdAt, now);
 }
+
+/* ---------- Naming the moments a request was drafted from ---------- */
+
+export type NamedMoment = { headline: string; date: string; routine: boolean };
+
+/** "Tue · Renew sessions in middleware": a moment as a person would say it, never by its id. */
+export function momentLabel(moment: NamedMoment): string {
+    return `${dayLabel(moment.date).weekday} · ${moment.routine ? "Housekeeping" : moment.headline}`;
+}
+
+/**
+ * The window to look moments up in: the 31 days up to the request (the activity endpoint's limit). Picks are made
+ * from this week and last week, so this covers them; anything older reads as "earlier work".
+ */
+export function lookupWindow(createdAt: string, timeZone: string): { from: string; to: string } {
+    const to = localDate(new Date(createdAt), timeZone);
+    return { from: addDays(to, -30), to };
+}
+
+/**
+ * A request's heading. Picked moments are named by the first one, with how many more ("Renew sessions in
+ * middleware", "and 2 more"); until the names arrive, or for a range, it is the scope ("This week", "3 moments").
+ */
+export function requestHeading(scope: ArtifactRequestScope | null, targets: Array<NamedMoment | undefined>): { title: string; more: number } {
+    if (scope?.type === "CHANGE_SETS") {
+        const first = targets.find((moment): moment is NamedMoment => Boolean(moment) && !moment!.routine) ?? targets.find(Boolean);
+        if (first) return { title: first.routine ? "Housekeeping" : first.headline, more: targets.length - 1 };
+    }
+    return { title: scopeTitle(scope), more: 0 };
+}
+
+/** The status in the bar. With some formats signed and some not, it says how many: "1 of 2 signed". */
+export function statusLabel(phase: RequestPhase, approved: number, requested: number): string {
+    if (phase === "READY" && approved > 0) return `${approved} of ${requested} signed`;
+    return phaseLabel[phase];
+}

@@ -183,6 +183,11 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-props { display: grid; grid-template-columns: 100px 1fr; gap: 6px 12px; margin: 20px 0 0; font-size: 13px; }
 .dk-props dt { color: var(--mute); }
 .dk-props dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* "and 2 more" after a picked-moments heading: the same size, quieter. */
+.dk-h2-more { color: var(--faint); }
+/* The moments a request was drafted from, one per line, by day and headline. */
+.dk-from { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.dk-from li { padding-left: 10px; border-left: 2px solid color-mix(in oklab, var(--accent) 45%, var(--paper)); }
 .dk-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 26px; padding: 12px 16px; border-radius: 10px; background: color-mix(in oklab, var(--canvas) 50%, var(--paper)); box-shadow: inset 0 0 0 1px var(--line); color: var(--mute); font-size: 13px; }
 .dk-agent .dk-mono { margin-left: auto; color: var(--faint); }
 .dk-h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 40px 0 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; }
@@ -215,7 +220,8 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-notes li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; }
 .dk-notes li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .dk-notes q { display: block; margin-top: 3px; color: var(--mute); font-family: var(--serif); font-size: 13.5px; font-style: italic; quotes: "“" "”"; }
-.dk-notes .dk-mono { display: block; margin-top: 3px; color: var(--faint); font-size: 10.5px; }
+/* Where a claim came from, in words ("Tue · Renew sessions in middleware"), so regular type rather than mono. */
+.dk-note-from { display: block; margin-top: 4px; color: var(--faint); font-size: 11.5px; line-height: 1.4; }
 .dk-num { display: inline-grid; width: 17px; height: 17px; place-items: center; border-radius: 50%; background: color-mix(in oklab, var(--accent) 16%, var(--paper)); color: var(--cite); font-size: 10px; font-weight: 600; }
 .dk-tucked { margin: 8px 0 0 20px; }
 
