@@ -15,14 +15,17 @@ export const signInHref = () => apiUrl("/api/auth/github");
 
 /* ---------- The story every variant tells: one real-looking change and the post it became ---------- */
 
-export type DiffLine = { kind: "file"; text: string } | { kind: "add" | "del" | "ctx"; n: number; text: string; quote?: { note: number; text: string } };
+/** The two pieces of work the post is about. The code panel and the evidence notes both credit them, so they can't disagree. */
+const work = { renew: "Tue · Renew sessions in middleware", checks: "Wed · Remove four route-level session checks" };
+
+export type DiffLine = { kind: "file"; text: string; from: string } | { kind: "add" | "del" | "ctx"; n: number; text: string; quote?: { note: number; text: string } };
 
 export const diff: DiffLine[] = [
-    { kind: "file", text: "src/middleware.ts" },
+    { kind: "file", text: "src/middleware.ts", from: work.renew },
     { kind: "add", n: 12, text: "export function middleware(request: NextRequest) {", quote: { note: 2, text: "export function middleware(request: NextRequest)" } },
     { kind: "add", n: 13, text: "  return renewSessionIfExpiringWithin(5 * MINUTE)(request)", quote: { note: 1, text: "renewSessionIfExpiringWithin(5 * MINUTE)" } },
     { kind: "add", n: 14, text: "}" },
-    { kind: "file", text: "src/app/billing/route.ts" },
+    { kind: "file", text: "src/app/billing/route.ts", from: work.checks },
     { kind: "ctx", n: 40, text: "export async function GET(request: Request) {" },
     { kind: "del", n: 41, text: "  if (session.expired) await renew(session)", quote: { note: 3, text: "if (session.expired) await renew(session)" } },
     { kind: "ctx", n: 42, text: "  const invoices = await listInvoices(session.userId)" },
@@ -39,9 +42,9 @@ export const postText = post.map(part => part.text).join("");
 export const postLength = Array.from(postText).length;
 
 export const notes = [
-    { n: 1, claim: "Renews five minutes before expiry", quote: "renewSessionIfExpiringWithin(5 * MINUTE)", sha: "a81f2c7" },
-    { n: 2, claim: "Handled once, in middleware", quote: "export function middleware(request: NextRequest)", sha: "b4e091d" },
-    { n: 3, claim: "Route-level checks removed", quote: "if (session.expired) await renew(session)", sha: "b4e091d" },
+    { n: 1, claim: "Renews five minutes before expiry", quote: "renewSessionIfExpiringWithin(5 * MINUTE)", from: work.renew },
+    { n: 2, claim: "Handled once, in middleware", quote: "export function middleware(request: NextRequest)", from: work.renew },
+    { n: 3, claim: "Route-level checks removed", quote: "if (session.expired) await renew(session)", from: work.checks },
 ];
 
 /* ---------- Page chrome ---------- */
@@ -103,7 +106,7 @@ export function DiffView({ active, onHover, compact }: { active?: number | null;
     return (
         <div className="lp-diff" data-compact={compact || undefined}>
             {diff.map((line, i) => line.kind === "file"
-                ? <div key={i} className="lp-diff-file">{line.text}</div>
+                ? <div key={i} className="lp-diff-file"><span>{line.text}</span><span className="lp-diff-from">{line.from}</span></div>
                 : (
                     <div key={i} className="lp-diff-line" data-kind={line.kind} data-target={line.quote ? `line-${line.quote.note}` : undefined}>
                         <span className="lp-diff-n">{line.n}</span>
@@ -133,7 +136,7 @@ export function MarginNotes({ count = notes.length, active }: { count?: number; 
             {notes.slice(0, count).map(note => (
                 <li key={note.n} data-active={active === note.n || undefined}>
                     <span className="lp-num">{note.n}</span>
-                    <span><span className="lp-note-claim">{note.claim}</span><q>{note.quote}</q><span className="lp-note-sha">change set {note.sha}</span></span>
+                    <span><span className="lp-note-claim">{note.claim}</span><q>{note.quote}</q><span className="lp-note-from">{note.from}</span></span>
                 </li>
             ))}
         </ol>

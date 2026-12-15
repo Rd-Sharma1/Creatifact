@@ -1,37 +1,48 @@
 "use client";
 
-// The landing page. A split hero, plain copy on the left and a walkthrough of the real flow on the right (pick a range,
-// draft, read a cited draft, sign it off); then the two formats, how a citation reads, what Creatifact reads and never
+// The landing page. A split hero, plain copy on the left and a walkthrough of the real flow on the right (pick work from
+// the week, draft, read a cited draft, sign it off); then the two formats, how a citation reads, what Creatifact reads and never
 // does, the questions people ask, and a close.
 //
 // Backgrounds are the taste skill's grounds, dealt by its pick.mjs and loaded unedited from public/taste/backgrounds.css:
 // topglow under the nav, a field behind the citations, a tinted band at the close. Each band's ground melts into the page.
 
-import { useState, type ReactNode } from "react";
-import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Calendar03Icon, File01Icon, GitCommitIcon, GithubIcon, Linkedin01Icon, LockKeyIcon, NewTwitterIcon, PauseIcon, PencilEdit01Icon, PlayIcon, QuoteDownIcon, Sent02Icon, StickyNote01Icon, UserCheck01Icon } from "@hugeicons/core-free-icons";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Calendar03Icon, CheckmarkCircle02Icon, File01Icon, GitCommitIcon, GithubIcon, Linkedin01Icon, LockKeyIcon, NewTwitterIcon, PauseIcon, PencilEdit01Icon, PlayIcon, QuoteDownIcon, Sent02Icon, StickyNote01Icon, UserCheck01Icon } from "@hugeicons/core-free-icons";
 import { Stage } from "@/components/stageshow/stage";
 import type { Act } from "@/components/stageshow/act";
+import type { Rect } from "@/components/stageshow/measure";
 import { Bar, Window } from "@/components/stageshow/window";
 import { Swap } from "@/components/stageshow/motion/Swap";
+import { useReducedMotion } from "@/components/stageshow/reduced-motion";
 import { ConnectLabel, DiffView, Enter, Footer, Ico, MarginNotes, Nav, PostText, Stamp, Sup, notes, post, postLength, signInHref } from "./parts";
 import "./landing.css";
 
-type View = "compose" | "drafting" | "proof";
-type S = { scope: string; menu: boolean; view: View; parts: number; notes: number; signed: boolean };
+type View = "calendar" | "drafting" | "proof";
+type S = { view: View; picked: string[]; parts: number; notes: number; signed: boolean };
 
-const initial: S = { scope: "your latest push", menu: false, view: "compose", parts: 0, notes: 0, signed: false };
-const poster: S = { scope: "this week", menu: false, view: "proof", parts: post.length, notes: 3, signed: true };
-const ranges = ["your latest push", "today", "this week", "last week"];
+/** The week the walkthrough picks from. The post is about two of these, so the story and the draft agree. */
+const weekCards: Array<{ day: string; date: string; today?: boolean; cards: Array<{ id: string; title: string; meta: string }> }> = [
+    { day: "Mon", date: "7 Dec", cards: [{ id: "limits", title: "Add rate limits to the public API", meta: "5 commits" }] },
+    { day: "Tue", date: "8 Dec", cards: [{ id: "renew", title: "Renew sessions in middleware", meta: "4 commits" }] },
+    { day: "Wed", date: "9 Dec", cards: [{ id: "checks", title: "Remove four route-level session checks", meta: "2 commits" }] },
+    { day: "Thu", date: "10 Dec", cards: [] },
+    { day: "Fri", date: "11 Dec", today: true, cards: [{ id: "retries", title: "Retry webhooks with backoff", meta: "6 commits" }] },
+];
+const cardById = new Map(weekCards.flatMap(day => day.cards.map(card => [card.id, { ...card, day: day.day }] as const)));
+
+const initial: S = { view: "calendar", picked: [], parts: 0, notes: 0, signed: false };
+const poster: S = { view: "proof", picked: ["renew", "checks"], parts: post.length, notes: 3, signed: true };
 
 async function script(a: Act<S>) {
+    await a.wait(800);
+    // 1. Pick two moments of work: each card's chip flies into the bar.
+    await a.click("card-renew");
+    await a.set({ picked: ["renew"] });
     await a.wait(700);
-    // 1. Pick the range in the sentence.
-    await a.click("scope");
-    await a.set({ menu: true });
-    await a.wait(450);
-    await a.click("range-this week");
-    await a.set({ menu: false, scope: "this week" });
-    await a.wait(500);
+    await a.click("card-checks");
+    await a.set({ picked: ["renew", "checks"] });
+    await a.wait(800);
     // 2. Draft.
     await a.click("draft");
     await a.set({ view: "drafting" });
@@ -66,8 +77,8 @@ const linkedInLength = Array.from(linkedIn.map(paragraph => paragraph.map(part =
 const questions = [
     { q: "Does Creatifact post for me?", a: "No. A signed draft stays in Creatifact until you copy it, or open it in X with the text filled in and press post yourself." },
     { q: "Which repositories can it read?", a: "Only the ones you choose when you install the Creatifact GitHub App on your account or an organisation. You can change that list in GitHub at any time." },
-    { q: "What is sent to the model that writes the drafts?", a: "Commit messages, file names and diffs from the change sets in the range you picked. Anything that looks like a secret or personal data is screened out before it is sent." },
-    { q: "What if a claim can’t be backed up?", a: "The draft is rejected before you see it. Each claim has to quote at least 12 characters of the change set word for word, and a second review checks it against the same evidence." },
+    { q: "What is sent to the model that writes the drafts?", a: "Commit messages, file names and diffs from the work you pick, plus up to four related recent changes for context. Anything that looks like a secret or personal data is screened out before it is sent." },
+    { q: "What if a claim can’t be backed up?", a: "The draft is rejected before you see it. Each claim has to quote at least 12 characters of your commits or diff word for word, and a second review checks it against the same evidence." },
     { q: "Can I change a draft before signing it?", a: "Yes. Edit it in place and the character count follows along. Or set it aside and sign the other one." },
 ];
 
@@ -90,7 +101,7 @@ function NextLink({ href, children }: { href: string; children: ReactNode }) {
 }
 
 export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onSignIn: () => void }) {
-    const [citation, setCitation] = useState(1);
+    const cite = useCitations();
     const [open, setOpen] = useState<number | null>(0);
     return (
         <div className="lp dm" id="top">
@@ -100,7 +111,7 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
                     <div className="dm-copy">
                         <Enter as="h1" className="lp-h1 dm-h1">The post writer that reads <mark className="dm-hl">your commits.</mark></Enter>
                         <Enter as="p" delay={40} className="lp-lede">
-                            Pick a repository and a range. Creatifact drafts X and LinkedIn posts from what you pushed, cites each claim, and posts nothing until you sign it.
+                            Pick the work you shipped. Creatifact drafts X and LinkedIn posts from it, cites each claim, and posts nothing until you sign it.
                         </Enter>
                         <Enter delay={80} className="lp-actions dm-actions">
                             <a href={signInHref()} className="dk-btn dk-btn-primary dk-btn-lg m-press" onClick={onSignIn}>
@@ -127,7 +138,7 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
                 <div className="dm-head">
                     <Kicker n="01">Formats</Kicker>
                     <h2 className="lp-h2">One stretch of work, a draft for each platform.</h2>
-                    <p className="lp-lede">Both drafts come from the same change sets. X drafts stay within 280 characters; LinkedIn drafts have room for the story, up to 3,000.</p>
+                    <p className="lp-lede">Both drafts come from the same work. X drafts stay within 280 characters; LinkedIn drafts have room for the story, up to 3,000.</p>
                 </div>
                 <div className="dm-formats">
                     <article className="dm-format">
@@ -150,21 +161,25 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
                 <div className="dm-cite-copy">
                     <Kicker n="02">Citations</Kicker>
                     <h2 className="lp-h2">Every claim points to the line it came from.</h2>
-                    <p className="lp-lede">Each footnote quotes the change set word for word. Point at a number to see its line; a draft that can’t quote its claims is rejected before you see it.</p>
-                    <ol className="dm-cite-notes">
+                    <p className="lp-lede">Each footnote quotes your commits word for word. Point at a number to see its line; a draft that can’t quote its claims is rejected before you see it.</p>
+                    <ol className="dm-cite-notes" {...cite.hold}>
                         {notes.map(note => (
-                            <li key={note.n} data-active={citation === note.n || undefined} onPointerEnter={() => setCitation(note.n)}>
+                            <li key={note.n} data-active={cite.active === note.n || undefined} onPointerEnter={() => cite.point(note.n)}>
                                 <span className="lp-num">{note.n}</span>{note.claim}
                             </li>
                         ))}
                     </ol>
                     <NextLink href="#reads">See what it reads</NextLink>
                 </div>
-                <div className="dm-cite-figure">
-                    <p className="dm-cite-post"><PostText active={citation} onHover={n => n && setCitation(n)} /></p>
+                <div className="dm-cite-figure" ref={cite.figure}>
+                    <p className="dm-cite-post" {...cite.hold}><PostText active={cite.active} onHover={cite.point} /></p>
                     <div className="dm-cite-diff">
-                        <p className="dm-cite-commit"><Ico icon={GitCommitIcon} size={15} />b4e091d · Renew sessions in middleware</p>
-                        <DiffView active={citation} onHover={n => n && setCitation(n)} />
+                        {/* The pause sits outside the parts that hold on hover, so Play resumes under a resting pointer. */}
+                        <div className="dm-cite-commit">
+                            <Ico icon={GithubIcon} size={15} /><span>relay-api</span>
+                            {cite.moves && <PauseButton paused={cite.paused} onToggle={cite.toggle} what="citations" className="dm-cite-pause" />}
+                        </div>
+                        <div {...cite.hold}><DiffView active={cite.active} onHover={cite.point} /></div>
                     </div>
                 </div>
             </Band>
@@ -177,7 +192,7 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
                         <p className="dm-col-label">It reads</p>
                         <ul className="dm-list">
                             <li><span className="dm-chip"><Ico icon={GitCommitIcon} /></span><span><b>Commits and diffs</b> from the repositories you allow when you install the GitHub App.</span></li>
-                            <li><span className="dm-chip"><Ico icon={Calendar03Icon} /></span><span><b>Only the range you pick:</b> your latest push, a day, a week, or exact dates.</span></li>
+                            <li><span className="dm-chip"><Ico icon={Calendar03Icon} /></span><span><b>Only the work you pick</b> from your week, plus up to four related recent changes, for context.</span></li>
                             <li><span className="dm-chip"><Ico icon={StickyNote01Icon} /></span><span><b>Your note,</b> if you add one, such as the trade-off you want mentioned.</span></li>
                         </ul>
                     </div>
@@ -213,7 +228,7 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
 
             <Band ground="bg-band bg-tint" inner="dm-final">
                 <h2 className="lp-h2">Draft a post from this week’s work.</h2>
-                <p className="lp-lede">Connect GitHub, choose the repositories Creatifact may read, and pick a range. Your first drafts arrive on the same page.</p>
+                <p className="lp-lede">Connect GitHub, choose the repositories Creatifact may read, and pick the work you’re proud of. The drafts open on their own page.</p>
                 <div className="lp-actions dm-final-actions">
                     <a href={signInHref()} className="dk-btn dk-btn-primary dk-btn-lg m-press" onClick={onSignIn}><Ico icon={GithubIcon} /><ConnectLabel starting={authStarting} /></a>
                 </div>
@@ -223,36 +238,80 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
     );
 }
 
+/** How long each citation stays lit before the next one: time to find the number, then its line. */
+const CITATION_DWELL = 3200;
+
+/**
+ * Steps through the citations while the figure is on screen. The reader comes first: pointing at one picks it and holds
+ * there, and the steps go on from it a full dwell after the pointer leaves. Reduced motion never steps.
+ */
+function useCitations() {
+    const figure = useRef<HTMLDivElement>(null);
+    const [active, setActive] = useState(1);
+    const [held, setHeld] = useState(false);
+    const [paused, setPaused] = useState(false);
+    const [visible, setVisible] = useState(false);
+    const moves = !useReducedMotion();
+
+    useEffect(() => {
+        const element = figure.current;
+        if (!element) return;
+        const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: 0.4 });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    const running = moves && visible && !held && !paused;
+    useEffect(() => {
+        if (!running) return;
+        const timer = setTimeout(() => setActive(n => n % notes.length + 1), CITATION_DWELL);
+        return () => clearTimeout(timer);
+    }, [running, active]);
+
+    return {
+        figure, active, moves, paused,
+        point: (n: number | null) => { if (n) setActive(n); },
+        toggle: () => setPaused(value => !value),
+        hold: { onPointerEnter: () => setHeld(true), onPointerLeave: () => setHeld(false) },
+    };
+}
+
+function PauseButton({ paused, onToggle, what, className, style }: { paused: boolean; onToggle: () => void; what: string; className?: string; style?: CSSProperties }) {
+    return (
+        <button type="button" className={["dm-pause m-press", className].filter(Boolean).join(" ")} aria-pressed={paused} onClick={onToggle} style={style}>
+            <span className="t-icon-swap" data-state={paused ? "b" : "a"} aria-hidden="true">
+                <span className="t-icon" data-icon="a"><Ico icon={PauseIcon} size={13} /></span>
+                <span className="t-icon" data-icon="b"><Ico icon={PlayIcon} size={13} /></span>
+            </span>
+            <Swap id={paused ? "play" : "pause"} duration={150}>{`${paused ? "Play" : "Pause"} ${what}`}</Swap>
+        </button>
+    );
+}
+
 function Walkthrough() {
     // Anything that loops past five seconds gets a pause. Paused, the stage rests on its poster: the signed draft.
     const [paused, setPaused] = useState(false);
     return (
         <div className="dm-walk">
         <Stage width={760} height={560} initial={initial} poster={poster} script={paused ? undefined : script} className="dm-stage"
-            compact={{ below: 420, width: 358, height: 470 }} cursor={{ at: { wide: { x: 600, y: 470 }, compact: { x: 300, y: 420 } } }}>
-            {(s, _rect, layout) => (
+            compact={{ below: 420, width: 358, height: 560 }} cursor={{ at: { wide: { x: 600, y: 545 }, compact: { x: 300, y: 525 } } }}>
+            {(s, rect, layout) => (
                 <>
                     <Window url="creatifact.app/dashboard" urlShape="pill" className="dm-window"
                         sidebar={layout === "wide" ? <Sidebar /> : undefined} sidebarWidth={176}>
                         <div className="dm-doc">
                             {/* Keyed by view, so each page of the flow eases in instead of teleporting. */}
                             <div key={s.view} className="dm-view">
-                                {s.view === "compose" && <Compose s={s} />}
+                                {s.view === "calendar" && <Calendar s={s} rect={rect} compact={layout === "compact"} />}
                                 {s.view === "drafting" && <Drafting />}
                                 {s.view === "proof" && <Proof s={s} />}
                             </div>
                         </div>
                     </Window>
                     {/* On the sidebar's empty foot (filler), right beside the motion it controls. */}
-                    <button type="button" className="dm-pause m-press" aria-pressed={paused} onClick={() => setPaused(value => !value)}
-                        style={{ left: layout === "wide" ? 40 : 250, top: layout === "wide" ? 500 : 430 }}>
-                        <span className="t-icon-swap" data-state={paused ? "b" : "a"} aria-hidden="true">
-                            <span className="t-icon" data-icon="a"><Ico icon={PauseIcon} size={13} /></span>
-                            <span className="t-icon" data-icon="b"><Ico icon={PlayIcon} size={13} /></span>
-                        </span>
-                        <Swap id={paused ? "play" : "pause"} duration={150}>{paused ? "Play demo" : "Pause demo"}</Swap>
-                    </button>
-                    <span data-target="rest" style={{ position: "absolute", left: layout === "wide" ? 600 : 300, top: layout === "wide" ? 470 : 420 }} />
+                    <PauseButton paused={paused} onToggle={() => setPaused(value => !value)} what="demo"
+                        style={{ left: layout === "wide" ? 40 : 36, top: layout === "wide" ? 500 : 520 }} />
+                    <span data-target="rest" style={{ position: "absolute", left: layout === "wide" ? 600 : 300, top: layout === "wide" ? 545 : 525 }} />
                 </>
             )}
         </Stage>
@@ -274,29 +333,47 @@ function Sidebar() {
     );
 }
 
-function Compose({ s }: { s: S }) {
+/** The compose page in miniature: the week's cards, and the bar the picks land in. */
+function Calendar({ s, rect, compact }: { s: S; rect: (name: string) => Rect; compact: boolean }) {
+    const days = compact ? weekCards.slice(1, 3) : weekCards;
+    const chips = rect("chips");
     return (
-        <div className="dm-compose">
-            <div className="dm-greet">Good morning, Maya.</div>
-            <div className="dm-card">
-                <div className="dm-sentence">
-                    Write an X post about{" "}
-                    <span className="dm-pick-wrap">
-                        <span className="dm-pick" data-target="scope" data-cursor="hand" data-open={s.menu || undefined}><Swap id={s.scope} duration={150}>{s.scope}</Swap></span>
-                        <span className="dm-menu" data-open={s.menu || undefined}>
-                            {ranges.map(range => <span key={range} className="dm-menu-item" data-target={`range-${range}`} data-cursor="hand" data-on={range === s.scope || undefined}>{range}</span>)}
-                        </span>
-                    </span>{" "}
-                    in <span className="dm-word">relay-api</span>.
-                </div>
-                <div className="dm-note">Anything to emphasise?</div>
-                <span className="dk-btn dk-btn-primary dm-draft" data-target="draft" data-cursor="hand">Draft the proofs</span>
+        <div className="dm-cal">
+            <div className="dm-greet">What did you ship?</div>
+            <div className="dm-week">
+                {days.map(day => (
+                    <div key={day.day} className="dm-day" data-today={day.today || undefined}>
+                        <div className="dm-day-head"><b>{day.day}</b> {day.date}</div>
+                        {day.cards.length === 0 && <div className="dm-day-none">Nothing pushed</div>}
+                        {day.cards.map(card => (
+                            <div key={card.id} className="dm-card" data-target={`card-${card.id}`} data-cursor="hand" data-on={s.picked.includes(card.id) || undefined}>
+                                <span className="dm-card-check"><Ico icon={CheckmarkCircle02Icon} size={14} /></span>
+                                <span className="dm-card-title">{card.title}</span>
+                                <span className="dm-card-meta">{card.meta}</span>
+                            </div>
+                        ))}
+                    </div>
+                ))}
             </div>
-            <ol className="dm-next">
-                <li><span>I.</span><b>Reads the work</b><Bar w={120} h={5} tone={2} /><Bar w={84} h={5} tone={2} /></li>
-                <li><span>II.</span><b>Sets the drafts</b><Bar w={110} h={5} tone={2} /><Bar w={92} h={5} tone={2} /></li>
-                <li><span>III.</span><b>Waits for you</b><Bar w={124} h={5} tone={2} /><Bar w={70} h={5} tone={2} /></li>
-            </ol>
+            <div className="dm-bar">
+                <div className="dm-chips" data-target="chips">
+                    {s.picked.length === 0 && <span className="dm-bar-empty">Nothing picked yet.</span>}
+                    {s.picked.map((id, index) => {
+                        const card = cardById.get(id)!;
+                        // The chip starts where its card is and lands in the bar (stage units, so it scales with the demo).
+                        const from = rect(`card-${id}`);
+                        const spot = compact ? { x: 95, y: 14 + index * 34 } : { x: 95 + index * 200, y: 14 };
+                        const fly = chips.width ? { "--fx": `${from.x + from.width / 2 - (chips.x + spot.x)}px`, "--fy": `${from.y + from.height / 2 - (chips.y + spot.y)}px` } as CSSProperties : undefined;
+                        return <span key={id} className="dm-chip-pick" style={fly}><i>{card.day}</i><span>{card.title}</span></span>;
+                    })}
+                </div>
+                <div className="dm-bar-row">
+                    {s.picked.length > 0
+                        ? <span className="dm-bar-sentence m-fade">Write an X post about <b><Swap id={s.picked.length} duration={150}>{s.picked.length === 1 ? "1 moment" : `${s.picked.length} moments`}</Swap></b> in relay-api.</span>
+                        : <span className="dm-bar-hint">Tap the work you want in the post.</span>}
+                    <span className="dk-btn dk-btn-primary dm-draft" data-target="draft" data-cursor="hand" data-off={s.picked.length === 0 || undefined}>Draft the proofs</span>
+                </div>
+            </div>
         </div>
     );
 }
@@ -304,8 +381,8 @@ function Compose({ s }: { s: S }) {
 function Drafting() {
     return (
         <div className="dm-proofs">
-            <div className="dm-title">This week</div>
-            <div className="dm-agent"><span className="m-shimmer" data-text="Reading 6 change sets and setting drafts">Reading 6 change sets and setting drafts</span></div>
+            <div className="dm-title">Renew sessions in middleware <span className="dm-title-more">and 1 more</span></div>
+            <div className="dm-agent"><span className="m-shimmer" data-text="Reading 2 moments and setting proofs">Reading 2 moments and setting proofs</span></div>
             <div className="dm-h3"><b>X post</b><span>Drafting…</span></div>
             <div className="dm-galley"><i className="m-line" /><i className="m-line" /><i className="m-line" /></div>
         </div>
@@ -315,8 +392,8 @@ function Drafting() {
 function Proof({ s }: { s: S }) {
     return (
         <div className="dm-proofs">
-            <div className="dm-title">This week</div>
-            <div className="dm-h3"><b>X post</b><span>{s.signed ? "Signed off" : "2 drafts · sign one"}</span></div>
+            <div className="dm-title">Renew sessions in middleware <span className="dm-title-more">and 1 more</span></div>
+            <div className="dm-h3"><b>X post</b><span>{s.signed ? "Signed off" : "2 proofs · sign one"}</span></div>
             <div className="dm-proof" data-signed={s.signed || undefined}>
                 <div>
                     <p className="dm-proof-meta">The fix · {postLength}/280</p>
