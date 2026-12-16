@@ -41,15 +41,17 @@ type AppShellProps = {
     end?: ReactNode;
     /** The request on screen, so its row in Recent reads as the current page. */
     currentRequestId?: string;
+    /** Its status, so the sidebar reloads when a draft finishes instead of still saying "drafting…". */
+    currentRequestStatus?: ArtifactRequestHistoryItem["status"];
     children: ReactNode;
 };
 
-export function AppShell({ user, repositories, current, selectedRepositoryId, onSelectRepository, crumbs, end, currentRequestId, children }: AppShellProps) {
+export function AppShell({ user, repositories, current, selectedRepositoryId, onSelectRepository, crumbs, end, currentRequestId, currentRequestStatus, children }: AppShellProps) {
     const router = useRouter();
     const [signingOut, setSigningOut] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const groups = groupByOwner(repositories);
-    const { counts, recent } = useSidebarData(currentRequestId);
+    const { counts, recent } = useSidebarData(`${currentRequestId ?? ""}:${currentRequestStatus ?? ""}`);
     const [now] = useState(() => new Date());
 
     async function signOut() {

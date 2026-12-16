@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ArtifactEvidenceItem, GenerationCandidateInput } from "../../../domain/types.js";
 import type { GeminiClient } from "../llm/GeminiClient.js";
-import { CandidateValidationError, CandidateValidator } from "./CandidateValidator.js";
+import { CandidateValidationError, CandidateValidator, locateQuote } from "./CandidateValidator.js";
 
 const evidence: ArtifactEvidenceItem[] = [{
     changeSetId: "8c93393c-328e-4d56-b694-04d1a17d8aaa",
@@ -107,5 +107,44 @@ describe("CandidateValidator", () => {
         assert.ok(!sent.includes("synthetic-api-key-value-12345"));
         assert.ok(sent.includes("Changed src/auth.ts to validate tokens."));
         assert.deepEqual(references[0]?.quote, "API_KEY=[REDACTED] Contact [REDACTED]");
+    });
+});
+
+describe("locateQuote", () => {
+    const wrapped = "Commit: feat: calendar\n\nIt now steps through the three citations by\n  itself while on screen, lighting the claim.";
+
+    it("finds a sentence quoted across a hard-wrapped line and returns the source's own text", () => {
+        const found = locateQuote(wrapped, "steps through the three citations by itself while on screen");
+        assert.equal(found, "steps through the three citations by\n  itself while on screen");
+        assert.ok(wrapped.includes(found!));
+        assert.equal(locateQuote(wrapped, "three citations by\\n  itself while"), "three citations by\n  itself while");
+    });
+
+    it("still requires the same words, order, case and punctuation", () => {
+        for (const quote of [
+            "steps through three citations by itself",
+            "It Now steps through the three citations",
+            "steps through the citations three by itself",
+            "on screen, lighting the claim!",
+            "It now steps .* citations by itself",
+        ]) assert.equal(locateQuote(wrapped, quote), null, quote);
+    });
+
+    it("does not let spacing pad a quote to the minimum length", () => {
+        assert.equal(locateQuote("a           b", "a           b"), "a           b");
+        assert.equal(locateQuote("a b", "a           b"), null);
+    });
+
+    it("keeps code containing an escaped newline quotable", () => {
+        assert.equal(locateQuote('lines.join("\\n") + suffix', 'lines.join("\\n") + suffix'), 'lines.join("\\n") + suffix');
+    });
+
+    it("stores the source's text when a candidate quotes across a line break", async () => {
+        const validator = new CandidateValidator(fakeClient({
+            factuallySupported: true, followsInstructions: true, safe: true, sufficientEvidence: true, reasons: [],
+        }));
+        const source = [{ ...evidence[0]!, text: "Implemented token validation\nin the login endpoint." }];
+        const [reference] = await validator.validate({ type: "X_POST", instructions: null, candidate, evidence: source });
+        assert.equal(reference!.quote, "Implemented token validation\nin the login endpoint.");
     });
 });

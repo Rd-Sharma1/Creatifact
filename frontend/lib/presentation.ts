@@ -51,18 +51,28 @@ export function scopeTitle(scope: ArtifactRequestScope | null): string {
     return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }
 
-export type RequestPhase = "QUEUED" | "DRAFTING" | "READY" | "SIGNED" | "FAILED";
+export type RequestPhase = "QUEUED" | "DRAFTING" | "RETRYING" | "READY" | "SIGNED" | "FAILED";
 
-export function requestPhase(status: ArtifactRequestStatus, approvedTypes: number, requestedTypes: number): RequestPhase {
+/**
+ * A failed request isn't finished: the server tries again after 1, 5 and 15 minutes, about 43 minutes in all
+ * (GENERATION_RETRY_BACKOFF). The API doesn't say whether tries are left, so a recent failure counts as still being retried.
+ */
+const RETRY_WINDOW_MS = 45 * 60_000;
+export function isRetrying(status: ArtifactRequestStatus, createdAt: string, now: Date): boolean {
+    return status === "FAILED" && now.getTime() - new Date(createdAt).getTime() < RETRY_WINDOW_MS;
+}
+
+export function requestPhase(status: ArtifactRequestStatus, approvedTypes: number, requestedTypes: number, retrying = false): RequestPhase {
     if (status === "PENDING") return "QUEUED";
     if (status === "GENERATING") return "DRAFTING";
-    if (status === "FAILED" && approvedTypes === 0) return "FAILED";
+    if (status === "FAILED" && approvedTypes === 0) return retrying ? "RETRYING" : "FAILED";
     return approvedTypes > 0 && approvedTypes >= requestedTypes ? "SIGNED" : "READY";
 }
 
 export const phaseLabel: Record<RequestPhase, string> = {
     QUEUED: "Queued",
     DRAFTING: "Drafting",
+    RETRYING: "Trying again",
     READY: "Ready to sign",
     SIGNED: "Signed off",
     FAILED: "Didn’t finish",
@@ -184,7 +194,7 @@ export function historyTitle(item: ArtifactRequestHistoryItem): string {
 /** Status in words, never a coloured dot: "drafting…", "didn’t finish", or when it was made. */
 export function historyStatus(item: ArtifactRequestHistoryItem, now: Date): string {
     if (item.status === "PENDING" || item.status === "GENERATING") return "drafting…";
-    if (item.status === "FAILED") return "didn’t finish";
+    if (item.status === "FAILED") return isRetrying(item.status, item.createdAt, now) ? "trying again…" : "didn’t finish";
     return relativeTime(item.createdAt, now);
 }
 
