@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ArtifactCandidate } from "./api.js";
-import { addDays, arrangeProofs, lookupWindow, momentLabel, requestHeading, statusLabel, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
+import { addDays, arrangeProofs, lookupWindow, momentLabel, requestHeading, statusLabel, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, isRetrying, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
 
 function candidate(id: string, ordinal: number, status: ArtifactCandidate["status"]): ArtifactCandidate {
     return {
@@ -62,6 +62,7 @@ describe("request phase", () => {
         assert.equal(requestPhase("COMPLETED", 1, 2), "READY");
         assert.equal(requestPhase("COMPLETED", 2, 2), "SIGNED");
         assert.equal(requestPhase("FAILED", 0, 1), "FAILED");
+        assert.equal(requestPhase("FAILED", 0, 1, true), "RETRYING");
     });
 });
 
@@ -146,6 +147,15 @@ describe("recent requests", () => {
         assert.equal(historyStatus({ ...base, status: "FAILED" }, now), "didn’t finish");
         assert.equal(historyStatus({ ...base, status: "COMPLETED" }, now), "3h ago");
         assert.equal(relativeTime("2026-12-10T12:00:00Z", now), "yesterday");
+    });
+
+    it("says a recent failure is still being retried, and an old one isn't", () => {
+        const failed = (minutes: number) => isRetrying("FAILED", base.createdAt, new Date(Date.parse(base.createdAt) + minutes * 60_000));
+        assert.equal(failed(6), true);
+        assert.equal(failed(43), true);
+        assert.equal(failed(46), false);
+        assert.equal(isRetrying("COMPLETED", base.createdAt, new Date(base.createdAt)), false);
+        assert.equal(historyStatus({ ...base, status: "FAILED" }, new Date("2026-12-11T12:06:00Z")), "trying again…");
     });
 
     it("titles a request by its headline", () => {

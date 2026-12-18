@@ -22,13 +22,14 @@ import {
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArchiveArrowDownIcon, Copy01Icon, NewTwitterIcon, PencilEdit01Icon, SignatureIcon } from "@hugeicons/core-free-icons";
-import { arrangeProofs, browserTimeZone, characterCount, lookupWindow, momentCount, momentLabel, requestHeading, requestPhase, roman, scopePhrase, statusLabel, typeLimit, typeName, type NamedMoment, type RequestPhase } from "@/lib/presentation";
+import { arrangeProofs, browserTimeZone, characterCount, isRetrying, lookupWindow, momentCount, momentLabel, requestHeading, requestPhase, roman, scopePhrase, statusLabel, typeLimit, typeName, type NamedMoment, type RequestPhase } from "@/lib/presentation";
 import { AppShell } from "@/components/desk/AppShell";
 import { Shimmer, Swap } from "@/components/desk/motion";
 
 const POLL_MS = 4000;
+const RETRY_POLL_MS = 15_000;
 const terminal = (status: ArtifactRequestDetail["status"]) => status === "COMPLETED" || status === "FAILED";
-const phaseTone: Record<RequestPhase, string> = { QUEUED: "run", DRAFTING: "run", READY: "ok", SIGNED: "ok", FAILED: "bad" };
+const phaseTone: Record<RequestPhase, string> = { QUEUED: "run", DRAFTING: "run", RETRYING: "run", READY: "ok", SIGNED: "ok", FAILED: "bad" };
 const STAGGER = [0, 40, 80];
 
 function Ico({ icon }: { icon: typeof SignatureIcon }) {
@@ -148,18 +149,21 @@ function FormatSection({ type, request, roles, names, run }: { type: ArtifactTyp
     const candidates = request.candidates.filter(candidate => candidate.type === type);
     const artifact = request.artifacts.find(item => item.type === type);
     const done = terminal(request.status);
+    // This format is still being tried: the other one may already have proofs to sign.
+    const waiting = candidates.length === 0 && (!done || isRetrying(request.status, request.createdAt, new Date()));
     const { proofs, setAside, others } = arrangeProofs(candidates, { approved: Boolean(artifact), showSetAside, showOthers });
     const signedShown = proofs.some(proof => proof.candidate.status === "SELECTED");
 
     const summary = !done ? "Drafting…"
         : artifact ? "Signed off"
+        : waiting ? "Trying again…"
         : candidates.length === 0 ? "No proofs returned"
         : `${candidates.length - setAside} ${candidates.length - setAside === 1 ? "proof" : "proofs"} · sign one`;
 
     return (
         <section aria-label={typeName[type]}>
             <h2 className="dk-h3"><span>{typeName[type]}</span><span className="dk-mute">{summary}</span></h2>
-            {!done && candidates.length === 0 && <div className="dk-galley" aria-hidden="true"><i className="m-line" /><i className="m-line" /><i className="m-line" /></div>}
+            {waiting && <div className="dk-galley" aria-hidden="true"><i className="m-line" /><i className="m-line" /><i className="m-line" /></div>}
 
             {artifact && !signedShown && (
                 <article className="dk-proof m-rise" data-signed aria-label="Signed proof">
@@ -223,7 +227,9 @@ export default function ProofsPage() {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const poll = async () => {
             const detail = await refresh();
-            if (active && (!detail || !terminal(detail.status))) timer = setTimeout(() => { void poll(); }, POLL_MS);
+            if (!active) return;
+            const retrying = detail !== null && isRetrying(detail.status, detail.createdAt, new Date());
+            if (!detail || retrying || !terminal(detail.status)) timer = setTimeout(() => { void poll(); }, retrying ? RETRY_POLL_MS : POLL_MS);
         };
         (async () => {
             try {
@@ -276,7 +282,8 @@ export default function ProofsPage() {
 
     const roles = useMemo(() => new Map((request?.changeSets ?? []).map(item => [item.id, item.role])), [request?.changeSets]);
     const repository = repositories.find(item => item.id === request?.repositoryId);
-    const phase = request ? requestPhase(request.status, request.artifacts.length, request.artifactTypes.length) : null;
+    const retrying = request ? isRetrying(request.status, request.createdAt, new Date()) : false;
+    const phase = request ? requestPhase(request.status, request.artifacts.length, request.artifactTypes.length, retrying) : null;
     const targets = (request?.changeSets ?? []).filter(item => item.role === "TARGET").map(item => names.get(item.id));
     const context = (request?.changeSets ?? []).filter(item => item.role === "SUPPORTING").length;
     const heading = request ? requestHeading(request.scope, request.scope?.type === "CHANGE_SETS" ? request.scope.changeSetIds.map(id => names.get(id)) : targets) : { title: "Proofs", more: 0 };
@@ -285,7 +292,7 @@ export default function ProofsPage() {
     const readFrom = `${momentCount(momentsRead)}${context ? `, ${context} more for context` : ""}`;
 
     return (
-        <AppShell user={user} repositories={repositories} current="proofs" currentRequestId={requestId}
+        <AppShell user={user} repositories={repositories} current="proofs" currentRequestId={requestId} currentRequestStatus={request?.status}
             crumbs={<><Link href="/dashboard" className="m-press">Compose</Link><span aria-hidden="true">/</span><b>{repository ? `${repository.name} · ${heading.title}` : heading.title}</b></>}
             end={phase ? <><span className="dk-dot" data-tone={phaseTone[phase]} /><Swap k={`${phase}:${request?.artifacts.length ?? 0}`}>{statusLabel(phase, request?.artifacts.length ?? 0, request?.artifactTypes.length ?? 0)}</Swap></> : undefined}>
             {loading && !request && <p className="dk-loading" role="status">Loading the proofs…</p>}
@@ -323,11 +330,12 @@ export default function ProofsPage() {
                     <section className="dk-agent" aria-live="polite" aria-label="Progress">
                         {phase === "QUEUED" && <Shimmer text="Queued — drafting starts in a moment" />}
                         {phase === "DRAFTING" && <Shimmer text={`Reading ${readFrom} and setting proofs`} />}
+                        {phase === "RETRYING" && <Shimmer text="Trying again. This can take a few minutes, and you can leave this page" />}
                         {phase === "FAILED" && request.candidates.length === 0 && <span>Drafting didn’t finish and no proofs were set. <Link href="/dashboard" className="dk-mute" style={{ textDecoration: "underline" }}>Start a new draft</Link>.</span>}
                         {(phase === "READY" || phase === "SIGNED" || (phase === "FAILED" && request.candidates.length > 0)) && (
                             <span>Drafted from {readFrom}. Every claim cites its source.</span>
                         )}
-                        {!terminal(request.status) && <span className="dk-mono">Updates automatically</span>}
+                        {(retrying || !terminal(request.status)) && <span className="dk-mono">Updates automatically</span>}
                     </section>
 
                     {error && <p role="alert" className="dk-alert">{error}</p>}

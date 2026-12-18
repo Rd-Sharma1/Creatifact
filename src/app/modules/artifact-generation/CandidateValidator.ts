@@ -18,6 +18,25 @@ export class CandidateValidationError extends DomainValidationError {
     }
 }
 
+const MIN_QUOTE_CHARACTERS = 12;
+
+/**
+ * Finds a quote in the evidence and returns the evidence's own text for it, or null. Words, order, case and punctuation
+ * must match exactly; only the spacing between words may differ. Commit messages are hard-wrapped, and models quote a
+ * wrapped sentence with a space (or a literal "\n") where the source has a line break.
+ */
+export function locateQuote(source: string, quote: string): string | null {
+    if (quote.length >= MIN_QUOTE_CHARACTERS && source.includes(quote)) return quote;
+    for (const separator of [/\s+/, /(?:\s|\\r|\\n)+/]) {
+        const words = quote.split(separator).filter(Boolean);
+        if (words.join(" ").length < MIN_QUOTE_CHARACTERS) continue;
+        const pattern = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+        const match = new RegExp(pattern).exec(source);
+        if (match) return match[0];
+    }
+    return null;
+}
+
 export class CandidateValidator {
     constructor(private readonly client: Pick<GeminiClient, "completeJson"> = geminiClient) {}
 
@@ -56,10 +75,11 @@ export class CandidateValidator {
             }
             for (const reference of claim.evidence) {
                 const source = allowedEvidence.get(reference.changeSetId);
-                if (!source || reference.quote.length < 12 || !source.includes(reference.quote)) {
+                const quote = source === undefined ? null : locateQuote(source, reference.quote);
+                if (quote === null) {
                     throw new CandidateValidationError("INVALID_EVIDENCE_REFERENCE", "Candidate evidence reference is not present in the supplied ChangeSet evidence");
                 }
-                references.push({ claim: claim.claim, ...reference });
+                references.push({ claim: claim.claim, ...reference, quote });
             }
         }
 
