@@ -40,6 +40,17 @@ export function scopePhrase(scope: ArtifactRequestScope | null): string {
     }
 }
 
+/** "1,284": counts people compare, so they always carry separators. */
+export function formatCount(count: number): string {
+    return count.toLocaleString("en-US");
+}
+
+/** A long quote's opening, ending in "…", or null when it is short enough to show whole. Counts characters, so emoji never split. */
+export function quoteOpening(quote: string, limit = 120): string | null {
+    const characters = Array.from(quote);
+    return characters.length > limit * 1.25 ? `${characters.slice(0, limit).join("").trimEnd()}…` : null;
+}
+
 export function momentCount(count: number): string {
     return `${count} ${count === 1 ? "moment" : "moments"}`;
 }
@@ -202,9 +213,15 @@ export function historyStatus(item: ArtifactRequestHistoryItem, now: Date): stri
 
 export type NamedMoment = { headline: string; date: string; routine: boolean };
 
+/** "Tue" for a day in this week; "Tue 8 Dec" for any other, so two Tuesdays never read the same. */
+export function dayName(isoDate: string, today: string): string {
+    const { weekday, short } = dayLabel(isoDate);
+    return mondayOf(isoDate) === mondayOf(today) ? weekday : `${weekday} ${short}`;
+}
+
 /** "Tue · Renew sessions in middleware": a moment as a person would say it, never by its id. */
-export function momentLabel(moment: NamedMoment): string {
-    return `${dayLabel(moment.date).weekday} · ${moment.routine ? "Housekeeping" : moment.headline}`;
+export function momentLabel(moment: NamedMoment, today: string): string {
+    return `${dayName(moment.date, today)} · ${moment.routine ? "Housekeeping" : moment.headline}`;
 }
 
 /**

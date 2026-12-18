@@ -21,7 +21,7 @@ import {
     type RepositoryActivity,
 } from "@/lib/api";
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
-import { browserTimeZone, dayLabel, defaultRepositoryId, localDate, momentCount, week, weekSpan, type WeekChoice } from "@/lib/presentation";
+import { browserTimeZone, dayLabel, dayName, defaultRepositoryId, formatCount, localDate, momentCount, week, weekSpan, type WeekChoice } from "@/lib/presentation";
 import { AppShell } from "@/components/desk/AppShell";
 import { Subtle, Swap } from "@/components/desk/motion";
 import "./compose.css";
@@ -31,6 +31,8 @@ type Picked = { moment: ActivityMoment; date: string };
 
 /** Generation reads at most this many picked moments as its subject (WorkHistoryRetriever's cap). */
 const TARGET_CAP = 12;
+/** A busy day shows this many pushes until asked for the rest. */
+const DAY_CAP = 8;
 const REMEMBERED_REPOSITORY = "creatifact:repository";
 
 function rememberedRepository(): string | null {
@@ -53,6 +55,8 @@ export default function ComposePage() {
     const [choice, setChoice] = useState<WeekChoice>("THIS_WEEK");
     const [direction, setDirection] = useState<1 | -1>(1);
     const [activity, setActivity] = useState<{ key: string; data: RepositoryActivity | null; error: string | null } | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const [openDays, setOpenDays] = useState<Set<string>>(new Set());
     const [picked, setPicked] = useState<Map<string, Picked>>(new Map());
     const [formats, setFormats] = useState<ArtifactType[]>(["X_POST"]);
     const [note, setNote] = useState("");
@@ -96,7 +100,7 @@ export default function ComposePage() {
                 setActivity({ key, data: null, error: reason instanceof Error ? reason.message : "This week could not be loaded." });
             });
         return () => { active = false; };
-    }, [key, repositoryId, shown.from, shown.to, timeZone, router]);
+    }, [key, repositoryId, shown.from, shown.to, timeZone, router, attempt]);
 
     const current = activity?.key === key ? activity : null;
     const byDate = useMemo(() => new Map((current?.data?.days ?? []).map(day => [day.date, day.moments])), [current]);
@@ -181,6 +185,7 @@ export default function ComposePage() {
         if (id === repositoryId) return;
         setRepositoryId(id);
         setPicked(new Map());
+        setOpenDays(new Set());
         setError(null);
         try { window.localStorage.setItem(REMEMBERED_REPOSITORY, id); } catch { /* storage unavailable: nothing to remember */ }
     }
@@ -254,15 +259,23 @@ export default function ComposePage() {
                         </div>
                     </header>
 
-                    {current?.error && <p role="alert" className="dk-alert">{current.error}</p>}
+                    {current?.error && (
+                        <section className="bd-failed m-fade" role="alert">
+                            <p>We couldn’t load {choice === "THIS_WEEK" ? "this week" : "last week"}’s work. It may be a brief problem on our side or your connection.</p>
+                            <button type="button" className="dk-btn dk-btn-quiet m-press" onClick={() => { setActivity(null); setAttempt(value => value + 1); }}>Try again</button>
+                        </section>
+                    )}
 
                     {/* Keyed by week and repository: the days slide in from the side they are on. */}
-                    <div key={key} className="bd-board" style={{ "--dir": direction } as CSSProperties} aria-busy={!current || undefined}>
+                    {!current?.error && <div key={key} className="bd-board" style={{ "--dir": direction } as CSSProperties} aria-busy={!current || undefined}>
                         {shown.days.map((date, index) => {
                             const label = dayLabel(date);
                             const moments = byDate.get(date) ?? [];
                             const future = date > today;
                             const work = moments.filter(item => !item.routine);
+                            // Never hide just one behind "Show 1 more": the button would take its place.
+                            const capped = moments.length > DAY_CAP + 1 && !openDays.has(date);
+                            const visible = capped ? moments.slice(0, DAY_CAP) : moments;
                             const allOn = work.length > 0 && work.every(item => picked.has(item.changeSetId));
                             return (
                                 <section key={date} className="bd-col" data-today={date === today || undefined} data-future={future || undefined} style={{ "--i": index } as CSSProperties} aria-label={`${label.weekday} ${label.short}`}>
@@ -271,22 +284,23 @@ export default function ComposePage() {
                                         {work.length > 1 && <button type="button" className="bd-col-all m-press" onClick={() => pickDay(date, allOn)}>{allOn ? "None" : "All"}</button>}
                                     </header>
                                     {current?.data && !future && moments.length === 0 && <p className="bd-none">Nothing pushed</p>}
-                                    {moments.map(item => {
+                                    {visible.map(item => {
                                         const on = picked.has(item.changeSetId);
                                         return (
                                             <button key={item.changeSetId} ref={element => { if (element) cardRefs.current.set(item.changeSetId, element); else cardRefs.current.delete(item.changeSetId); }}
                                                 type="button" className="bd-card m-press" data-routine={item.routine || undefined} aria-pressed={on} onClick={() => toggle(item, date)}>
                                                 <span className="bd-card-check"><Ico icon={CheckmarkCircle02Icon} /></span>
-                                                <span className="bd-card-title">{item.routine ? "Housekeeping" : item.headline}</span>
-                                                <span className="bd-card-meta">{item.routine ? item.headline : `${item.commitCount} ${item.commitCount === 1 ? "commit" : "commits"}`}</span>
-                                                {!item.routine && <span className="bd-card-lines"><i className="bd-add">+{item.additions}</i> <i className="bd-del">−{item.deletions}</i></span>}
+                                                <span className="bd-card-title" title={item.routine ? undefined : item.headline}>{item.routine ? "Housekeeping" : item.headline}</span>
+                                                <span className="bd-card-meta" title={item.routine ? item.headline : undefined}>{item.routine ? item.headline : `${formatCount(item.commitCount)} ${item.commitCount === 1 ? "commit" : "commits"}`}</span>
+                                                {!item.routine && <span className="bd-card-lines"><i className="bd-add">+{formatCount(item.additions)}</i> <i className="bd-del">−{formatCount(item.deletions)}</i></span>}
                                             </button>
                                         );
                                     })}
+                                    {capped && <button type="button" className="bd-more m-press" onClick={() => setOpenDays(days => new Set(days).add(date))}>Show {moments.length - DAY_CAP} more</button>}
                                 </section>
                             );
                         })}
-                    </div>
+                    </div>}
                     {current?.data && !hasWork && <p className="bd-quiet">Nothing was pushed to {repository.name} {choice === "THIS_WEEK" ? "this week" : "last week"}.</p>}
                     {current?.data?.truncated && <p className="bd-quiet">This week has more than Creatifact can show at once; the newest are here.</p>}
 
@@ -301,8 +315,8 @@ export default function ComposePage() {
                                 <ul className="bd-chips" aria-label="Picked work">
                                     {chosen.map(({ moment, date }) => (
                                         <li key={moment.changeSetId} ref={element => { if (element) chipRefs.current.set(moment.changeSetId, element); else chipRefs.current.delete(moment.changeSetId); }} className="bd-chip">
-                                            <span className="bd-chip-day">{dayLabel(date).weekday}</span>
-                                            <span className="bd-chip-title">{moment.routine ? "Housekeeping" : moment.headline}</span>
+                                            <span className="bd-chip-day">{dayName(date, today)}</span>
+                                            <span className="bd-chip-title" title={moment.headline}>{moment.routine ? "Housekeeping" : moment.headline}</span>
                                             <button type="button" className="bd-chip-x m-press" aria-label={`Take out ${moment.headline}`} onClick={() => toggle(moment, date)}><Ico icon={Cancel01Icon} size={12} /></button>
                                         </li>
                                     ))}

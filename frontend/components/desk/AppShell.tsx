@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Add01Icon, Linkedin01Icon, NewTwitterIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowDown01Icon, Linkedin01Icon, NewTwitterIcon } from "@hugeicons/core-free-icons";
 import { getActivitySummary, listArtifactRequests, logout, type ActivitySummary, type ArtifactRequestHistoryItem, type AuthorizedRepository, type CurrentUser } from "@/lib/api";
-import { browserTimeZone, groupByOwner, historyStatus, historyTitle, localDate, typeName, week } from "@/lib/presentation";
+import { browserTimeZone, formatCount, groupByOwner, historyStatus, historyTitle, localDate, typeName, week } from "@/lib/presentation";
 
 /**
  * This week's commit counts per repository and the most recent requests. The sidebar is secondary: when either
@@ -53,6 +53,10 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
     const groups = groupByOwner(repositories);
     const { counts, recent } = useSidebarData(`${currentRequestId ?? ""}:${currentRequestStatus ?? ""}`);
     const [now] = useState(() => new Date());
+    // On narrow screens the sidebar is a popover under the bar, opened by the repository's name.
+    const side = useRef<HTMLElement>(null);
+    const closeMenu = () => { if (side.current?.matches(":popover-open")) side.current.hidePopover(); };
+    const selected = repositories.find(repository => repository.id === selectedRepositoryId);
 
     async function signOut() {
         setSigningOut(true);
@@ -68,7 +72,7 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
 
     return (
         <div className="dk-shell">
-            <aside className="dk-side" aria-label="Sidebar">
+            <aside ref={side} id="dk-side" popover="auto" className="dk-side" aria-label="Sidebar">
                 <Link href="/dashboard" className="dk-logo m-press"><span className="dk-mark" aria-hidden="true" />creatifact</Link>
                 <Link href="/dashboard" className="dk-btn dk-btn-quiet dk-new m-press">
                     <HugeiconsIcon icon={Add01Icon} size={14} aria-hidden="true" />
@@ -86,16 +90,16 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
                     <div className="dk-side-repos" role={onSelectRepository ? "radiogroup" : undefined} aria-labelledby="repositories-label">
                         {groups.map(group => (
                             <div key={group.owner} role="group" aria-label={group.owner}>
-                                <p className="dk-side-group">{group.owner}</p>
+                                <p className="dk-side-group" title={group.owner}>{group.owner}</p>
                                 {group.repositories.map(repository => {
                                     const count = counts.get(repository.id);
                                     const label = <>
                                         <span className="dk-truncate">{repository.name}</span>
-                                        <span className="dk-side-count" title={count ? `${count.commits} commits this week` : undefined}>{count?.commits ? count.commits : "–"}</span>
+                                        <span className="dk-side-count" title={count ? `${formatCount(count.commits)} ${count.commits === 1 ? "commit" : "commits"} this week` : undefined}>{count?.commits ? formatCount(count.commits) : "–"}</span>
                                     </>;
                                     return onSelectRepository ? (
                                         <button key={repository.id} type="button" role="radio" aria-checked={repository.id === selectedRepositoryId}
-                                            className="dk-side-item dk-side-repo m-press" title={`${repository.owner}/${repository.name}`} onClick={() => onSelectRepository(repository.id)}>{label}</button>
+                                            className="dk-side-item dk-side-repo m-press" title={`${repository.owner}/${repository.name}`} onClick={() => { onSelectRepository(repository.id); closeMenu(); }}>{label}</button>
                                     ) : (
                                         <div key={repository.id} className="dk-side-item dk-side-repo dk-static" title={`${repository.owner}/${repository.name}`}>{label}</div>
                                     );
@@ -111,7 +115,7 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
                         <ol className="dk-recent">
                             {recent.map(item => (
                                 <li key={item.id}>
-                                    <Link href={`/dashboard/requests/${encodeURIComponent(item.id)}`} className="dk-recent-item m-press" aria-current={item.id === currentRequestId ? "page" : undefined}>
+                                    <Link href={`/dashboard/requests/${encodeURIComponent(item.id)}`} className="dk-recent-item m-press" title={historyTitle(item)} onClick={closeMenu} aria-current={item.id === currentRequestId ? "page" : undefined}>
                                         <span className="dk-recent-text">
                                             {item.status === "PENDING" || item.status === "GENERATING"
                                                 ? <span className="m-shimmer dk-recent-title" data-text={historyTitle(item)}>{historyTitle(item)}</span>
@@ -139,7 +143,7 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
                 {user && (
                     <div className="dk-me">
                         <span className="dk-face" aria-hidden="true">{user.githubName.slice(0, 2)}</span>
-                        <span className="dk-truncate">@{user.githubName}</span>
+                        <span className="dk-truncate" title={`@${user.githubName}`}>@{user.githubName}</span>
                         <button type="button" className="dk-btn dk-btn-text m-press" onClick={() => void signOut()} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</button>
                     </div>
                 )}
@@ -150,8 +154,10 @@ export function AppShell({ user, repositories, current, selectedRepositoryId, on
                     <div className="dk-bar">
                         <div className="dk-crumbs">{crumbs}</div>
                         {end && <div className="dk-bar-end">{end}</div>}
-                        {/* The sidebar is hidden on narrow screens; keep sign-out reachable there. */}
-                        {user && <button type="button" className="dk-btn dk-btn-text dk-bar-signout m-press" onClick={() => void signOut()} disabled={signingOut}>{signingOut ? "Signing out…" : "Sign out"}</button>}
+                        {/* Narrow screens only: repositories, Recent and sign-out live in the menu this opens. */}
+                        <button type="button" className="dk-btn dk-btn-quiet dk-bar-menu m-press" data-named={selected ? true : undefined} popoverTarget="dk-side" aria-label={selected ? `Menu. Repository: ${selected.name}` : "Menu"}>
+                            <span className="dk-truncate">{selected?.name ?? "Menu"}</span><HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden="true" />
+                        </button>
                     </div>
                     {children}
                 </div>

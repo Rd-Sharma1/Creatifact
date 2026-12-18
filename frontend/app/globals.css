@@ -115,11 +115,13 @@ button, a { -webkit-tap-highlight-color: transparent; }
 /* ---------- Shared bits ---------- */
 .dk-logo { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; cursor: pointer; font-size: 15px; font-weight: 600; letter-spacing: -0.03em; }
 .dk-mark { display: inline-block; width: 15px; height: 15px; flex: none; border-radius: 4px 50% 4px 50%; background: var(--primary); box-shadow: inset -3px -3px 0 0 var(--accent); }
-.dk-kicker { margin: 0; color: var(--mute); font-family: var(--mono); font-size: 11.5px; letter-spacing: 0; }
+.dk-kicker { margin: 0; overflow-wrap: anywhere; color: var(--mute); font-family: var(--mono); font-size: 11.5px; letter-spacing: 0; }
 .dk-mute { color: var(--mute); }
 .dk-mono { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0; }
 .dk-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dk-h2 { margin: 6px 0 0; font-family: var(--serif); font-size: 44px; font-weight: 400; letter-spacing: -0.025em; line-height: 1.05; font-variation-settings: "opsz" 60; }
+.dk-h2 { margin: 6px 0 0; font-family: var(--serif); font-size: 44px; font-weight: 400; letter-spacing: -0.025em; line-height: 1.05; font-variation-settings: "opsz" 60; overflow-wrap: anywhere; }
+/* Past about two lines a headline reads better a size down. */
+.dk-h2[data-long] { font-size: 32px; letter-spacing: -0.02em; line-height: 1.12; }
 .dk-standfirst { max-width: 540px; margin: 12px 0 0; color: var(--dim); font-family: var(--serif); font-size: 17px; font-style: italic; line-height: 1.5; }
 .dk-alert { margin: 16px 0 0; padding: 10px 14px; border-radius: 9px; background: color-mix(in oklab, var(--bad) 7%, var(--paper)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 25%, var(--paper)); color: color-mix(in oklab, var(--bad), var(--text) 30%); font-size: 13.5px; }
 .dk-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--faint); }
@@ -129,9 +131,10 @@ button, a { -webkit-tap-highlight-color: transparent; }
 
 /* ---------- App shell ---------- */
 .dk-shell { display: grid; min-height: 100vh; grid-template-columns: 236px 1fr; }
-.dk-side { position: sticky; top: 0; display: flex; height: 100vh; flex-direction: column; gap: 2px; padding: 16px 10px; }
+/* It carries popover="auto" for narrow screens; here it is an ordinary column, so the browser's popover box is undone. */
+.dk-side { position: sticky; inset: 0 auto auto; display: flex; width: auto; height: 100vh; margin: 0; overflow: visible; border: 0; background: none; color: inherit; flex-direction: column; gap: 2px; padding: 16px 10px; }
 .dk-side > .dk-logo { margin: 0 8px 16px; }
-.dk-new { gap: 7px; justify-content: flex-start; width: 100%; margin-bottom: 10px; }
+.dk-new { flex: none; gap: 7px; justify-content: flex-start; width: 100%; margin-bottom: 10px; }
 .dk-side-item { display: flex; width: 100%; height: 30px; align-items: center; gap: 9px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--dim); cursor: pointer; font-size: 13.5px; text-align: left; }
 .dk-side-item[aria-current="page"], .dk-side-item[aria-checked="true"] { background: color-mix(in oklab, var(--text) 7%, transparent); color: var(--text); }
 @media (hover: hover) and (pointer: fine) { .dk-side-item:not(.dk-static):not([aria-current="page"]):not([aria-checked="true"]):hover { background: color-mix(in oklab, var(--text) 4%, transparent); } }
@@ -140,7 +143,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-side-group { margin: 12px 8px 2px; overflow: hidden; color: var(--faint); font-family: var(--mono); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 /* Repositories and Recent share one scroll; the account row stays pinned below. */
 .dk-side-scroll { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; margin: 0 -4px; padding: 0 4px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
-.dk-side-repos { display: grid; gap: 2px; }
+.dk-side-repos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .dk-side-hint { margin-left: auto; color: var(--faint); font-family: var(--mono); font-size: 10.5px; }
 .dk-side-repo { justify-content: space-between; }
 .dk-side-count { flex: none; color: var(--faint); font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -156,7 +159,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-recent-formats { display: inline-flex; gap: 3px; padding-top: 3px; }
 .dk-recent-format { display: inline-grid; color: var(--faint); }
 .dk-recent-format[data-signed] { color: var(--text); }
-.dk-side-repos > [role="group"] { display: grid; gap: 2px; }
+.dk-side-repos > [role="group"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .dk-me { display: flex; flex: none; align-items: center; gap: 9px; margin-top: 8px; padding: 8px; border-top: 1px solid var(--line); color: var(--dim); }
 .dk-face { display: grid; width: 24px; height: 24px; flex: none; place-items: center; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: 10px; font-weight: 600; text-transform: uppercase; }
 .dk-me .dk-btn { height: 26px; margin-left: auto; padding: 0 8px; font-size: 12px; }
@@ -167,7 +170,10 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-crumbs b { overflow: hidden; color: var(--text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .dk-bar-end { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; white-space: nowrap; }
 .dk-loading { padding: 64px 40px; color: var(--mute); }
-.dk-bar-signout { display: none; height: 28px; margin-left: auto; padding: 0 8px; font-size: 12.5px; }
+.dk-bar-menu { display: none; min-width: 0; max-width: 60%; margin-left: auto; gap: 5px; padding: 0 9px 0 12px; font-size: 13px; }
+/* A repository name may shorten; the plain word "Menu" never does. */
+.dk-bar-menu:not([data-named]) { flex: none; }
+.dk-bar-menu > svg { flex: none; }
 
 /* ---------- Compose (dashboard) ----------
    The page's own styles live in app/dashboard/compose.css; these are shared. */
@@ -209,7 +215,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-proof-meta [data-over] { color: var(--bad); }
 .dk-proof-text { margin: 6px 0 0; white-space: pre-wrap; font-family: var(--serif); font-size: 19px; line-height: 1.5; font-variation-settings: "opsz" 20; overflow-wrap: anywhere; }
 .dk-proof-text sup, .dk-sup { margin-left: 2px; color: var(--cite); font-family: var(--sans); font-size: 10.5px; font-weight: 600; }
-.dk-edit { width: 100%; min-height: 150px; margin-top: 8px; padding: 12px 14px; border: 0; border-radius: 9px; outline: none; background: var(--paper); box-shadow: 0 0 0 1px var(--line-2); color: var(--text); font-family: var(--serif); font-size: 18px; line-height: 1.5; resize: vertical; }
+.dk-edit { width: 100%; min-height: 150px; max-height: max(320px, 60vh); margin-top: 8px; padding: 12px 14px; border: 0; border-radius: 9px; outline: none; background: var(--paper); box-shadow: 0 0 0 1px var(--line-2); color: var(--text); font-family: var(--serif); font-size: 18px; line-height: 1.5; resize: vertical; }
 .dk-edit:focus { box-shadow: 0 0 0 1px var(--text); }
 .dk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
 .dk-actions .dk-mute { font-size: 12.5px; }
@@ -222,6 +228,10 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .dk-notes q { display: block; margin-top: 3px; color: var(--mute); font-family: var(--serif); font-size: 13.5px; font-style: italic; quotes: "“" "”"; }
 /* Where a claim came from, in words ("Tue · Renew sessions in middleware"), so regular type rather than mono. */
 .dk-note-from { display: block; margin-top: 4px; color: var(--faint); font-size: 11.5px; line-height: 1.4; }
+.dk-note-from > span:first-child { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* A quiet "Show all" beside something shortened. */
+.dk-more { padding: 2px 0; border: 0; background: none; color: var(--dim); cursor: pointer; font-family: var(--sans); font-size: 12px; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) { .dk-more:hover { color: var(--text); text-decoration-color: currentColor; } }
 .dk-num { display: inline-grid; width: 17px; height: 17px; place-items: center; border-radius: 50%; background: color-mix(in oklab, var(--accent) 16%, var(--paper)); color: var(--cite); font-size: 10px; font-weight: 600; }
 .dk-tucked { margin: 8px 0 0 20px; }
 
@@ -231,11 +241,18 @@ button, a { -webkit-tap-highlight-color: transparent; }
 }
 @media (max-width: 860px) {
   .dk-shell { grid-template-columns: 1fr; }
+  /* The menu: a sheet under the bar. Tapping outside, Escape or choosing something closes it. */
   .dk-side { display: none; }
-  .dk-bar-signout { display: inline-flex; }
+  .dk-side:popover-open { position: fixed; inset: 64px 8px auto; display: flex; height: auto; max-height: calc(100dvh - 76px); padding: 14px 12px; border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line-2), 0 24px 48px -16px rgba(40, 30, 20, 0.35); transition: opacity 200ms var(--ease-smooth), transform 200ms var(--ease-smooth); }
+  @starting-style { .dk-side:popover-open { opacity: 0; transform: translateY(-8px); } }
+  .dk-side::backdrop { background: rgba(40, 30, 20, 0.18); }
+  .dk-side-item, .dk-side .dk-new { height: 44px; }
+  .dk-recent-item { padding: 9px 8px; }
+  .dk-bar-menu { display: inline-flex; }
   .dk-bar-end { display: none; }
   .dk-main { padding: 8px; }
   .dk-h2 { font-size: 36px; }
+  .dk-h2[data-long] { font-size: 25px; }
 }
 
 /* Gentler, not zero: keep fades, drop travel, blur and loops. */
@@ -245,4 +262,5 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .m-shimmer::before, .m-line::after { animation: none; }
   .m-collapse { transition: none; }
   .dk-stamp { animation: m-fade 200ms ease both; }
+  .dk-side { transition: none; }
 }
