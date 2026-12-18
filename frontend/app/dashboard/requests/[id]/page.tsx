@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
     ApiClientError,
@@ -22,7 +22,7 @@ import {
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArchiveArrowDownIcon, Copy01Icon, NewTwitterIcon, PencilEdit01Icon, SignatureIcon } from "@hugeicons/core-free-icons";
-import { arrangeProofs, browserTimeZone, characterCount, isRetrying, lookupWindow, momentCount, momentLabel, requestHeading, requestPhase, roman, scopePhrase, statusLabel, typeLimit, typeName, type NamedMoment, type RequestPhase } from "@/lib/presentation";
+import { arrangeProofs, browserTimeZone, characterCount, isRetrying, localDate, lookupWindow, momentCount, momentLabel, quoteOpening, requestHeading, requestPhase, roman, scopePhrase, statusLabel, typeLimit, typeName, type NamedMoment, type RequestPhase } from "@/lib/presentation";
 import { AppShell } from "@/components/desk/AppShell";
 import { Shimmer, Swap } from "@/components/desk/motion";
 
@@ -30,10 +30,26 @@ const POLL_MS = 4000;
 const RETRY_POLL_MS = 15_000;
 const terminal = (status: ArtifactRequestDetail["status"]) => status === "COMPLETED" || status === "FAILED";
 const phaseTone: Record<RequestPhase, string> = { QUEUED: "run", DRAFTING: "run", RETRYING: "run", READY: "ok", SIGNED: "ok", FAILED: "bad" };
+/** A request from many picks names this many until asked for the rest. */
+const FROM_CAP = 5;
+/** A headline longer than this is set a size smaller. */
+const LONG_HEADING = 60;
 const STAGGER = [0, 40, 80];
 
 function Ico({ icon }: { icon: typeof SignatureIcon }) {
     return <HugeiconsIcon icon={icon} size={15} aria-hidden="true" />;
+}
+
+/** A source's quote: long ones open on request, so the notes don't outgrow the post. */
+function Quote({ text }: { text: string }) {
+    const [open, setOpen] = useState(false);
+    const opening = quoteOpening(text);
+    return (
+        <>
+            <q>{opening && !open ? opening : text}</q>
+            {opening && <button type="button" className="dk-more" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? "Show less" : "Show all"}</button>}
+        </>
+    );
 }
 
 type ProofProps = {
@@ -43,18 +59,30 @@ type ProofProps = {
     artifact: Artifact | undefined;
     roles: Map<string, ChangeSetRole>;
     names: Map<string, NamedMoment>;
-    run: (operation: () => Promise<unknown>) => Promise<boolean>;
+    today: string;
+    /** Runs an action; resolves to what went wrong, or null when it worked. */
+    run: (operation: () => Promise<unknown>) => Promise<string | null>;
     requestId: string;
 };
 
-function Proof({ candidate, number, actionable, artifact, roles, names, run, requestId }: ProofProps) {
+function Proof({ candidate, number, actionable, artifact, roles, names, today, run, requestId }: ProofProps) {
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(candidate.content);
     const [busy, setBusy] = useState<"save" | "sign" | "discard" | null>(null);
     const [confirmDiscard, setConfirmDiscard] = useState(false);
+    const [failure, setFailure] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
     const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     useEffect(() => () => clearTimeout(copyTimer.current), []);
+
+    // The editor is as tall as its text (up to the stylesheet's max-height), so a long post isn't edited through a slot.
+    const editor = useRef<HTMLTextAreaElement>(null);
+    useLayoutEffect(() => {
+        const box = editor.current;
+        if (!editing || !box) return;
+        box.style.height = "auto";
+        box.style.height = `${box.scrollHeight}px`;
+    }, [editing, draft]);
 
     const signed = candidate.status === "SELECTED";
     const discarded = candidate.status === "DISCARDED";
@@ -64,10 +92,12 @@ function Proof({ candidate, number, actionable, artifact, roles, names, run, req
 
     async function act(kind: "save" | "sign" | "discard", operation: () => Promise<unknown>) {
         setBusy(kind);
-        const ok = await run(operation);
+        setFailure(null);
+        const problem = await run(operation);
         setBusy(null);
         setConfirmDiscard(false);
-        if (ok) setEditing(false);
+        setFailure(problem);
+        if (!problem) setEditing(false);
     }
 
     async function copy() {
@@ -87,7 +117,7 @@ function Proof({ candidate, number, actionable, artifact, roles, names, run, req
             <div>
                 <p className="dk-proof-meta">{candidate.angle} · <span data-over={count > limit || undefined}>{count}/{limit}</span>{discarded && " · set aside"}</p>
                 {editing ? (
-                    <textarea autoFocus className="dk-edit" maxLength={limit} value={draft} onChange={event => setDraft(event.target.value)} aria-label={`Edit proof ${roman(number)}`} />
+                    <textarea ref={editor} autoFocus className="dk-edit" maxLength={limit} value={draft} onChange={event => setDraft(event.target.value)} aria-label={`Edit proof ${roman(number)}`} />
                 ) : (
                     <p className="dk-proof-text">{finalText}{candidate.evidence.length > 0 && <sup>{candidate.evidence.map((_, i) => i + 1).join(",")}</sup>}</p>
                 )}
@@ -104,7 +134,7 @@ function Proof({ candidate, number, actionable, artifact, roles, names, run, req
                                 onClick={() => void act("save", () => editCandidate(requestId, candidate.id, draft))}>
                                 <Swap k={busy ?? "idle"}>{busy === "save" ? "Checking…" : "Save"}</Swap>
                             </button>
-                            <button type="button" className="dk-btn dk-btn-text m-press" onClick={() => { setEditing(false); setDraft(candidate.content); }}>Cancel</button>
+                            <button type="button" className="dk-btn dk-btn-text m-press" onClick={() => { setEditing(false); setFailure(null); setDraft(candidate.content); }}>Cancel</button>
                         </>
                     ) : confirmDiscard ? (
                         <>
@@ -124,6 +154,8 @@ function Proof({ candidate, number, actionable, artifact, roles, names, run, req
                         </>
                     )}
                 </div>
+                {/* Beside the button that caused it: the top of the page can be far out of view. */}
+                {failure && <p role="alert" className="dk-alert">{failure}</p>}
             </div>
             <ol className="dk-notes" aria-label="Sources">
                 {candidate.evidence.map((reference, i) => (
@@ -131,9 +163,12 @@ function Proof({ candidate, number, actionable, artifact, roles, names, run, req
                         <span className="dk-num">{i + 1}</span>
                         <span>
                             {reference.claim}
-                            {reference.quote && <q>{reference.quote}</q>}
+                            {reference.quote && <Quote text={reference.quote} />}
                             {/* The moment it came from, as you'd say it; context moments are marked as such. */}
-                            <span className="dk-note-from">{names.has(reference.changeSetId) ? momentLabel(names.get(reference.changeSetId)!) : "Earlier work"}{roles.get(reference.changeSetId) === "SUPPORTING" ? " · context" : ""}</span>
+                            <span className="dk-note-from">
+                                <span title={names.get(reference.changeSetId)?.headline}>{names.has(reference.changeSetId) ? momentLabel(names.get(reference.changeSetId)!, today) : "Earlier work"}</span>
+                                {roles.get(reference.changeSetId) === "SUPPORTING" && <span>For context</span>}
+                            </span>
                         </span>
                     </li>
                 ))}
@@ -143,7 +178,7 @@ function Proof({ candidate, number, actionable, artifact, roles, names, run, req
     );
 }
 
-function FormatSection({ type, request, roles, names, run }: { type: ArtifactType; request: ArtifactRequestDetail; roles: Map<string, ChangeSetRole>; names: Map<string, NamedMoment>; run: ProofProps["run"] }) {
+function FormatSection({ type, request, roles, names, today, run }: { type: ArtifactType; request: ArtifactRequestDetail; roles: Map<string, ChangeSetRole>; names: Map<string, NamedMoment>; today: string; run: ProofProps["run"] }) {
     const [showSetAside, setShowSetAside] = useState(false);
     const [showOthers, setShowOthers] = useState(false);
     const candidates = request.candidates.filter(candidate => candidate.type === type);
@@ -176,7 +211,7 @@ function FormatSection({ type, request, roles, names, run }: { type: ArtifactTyp
                 {proofs.map((proof, index) => (
                     <div key={proof.candidate.id} className="m-collapse m-rise" data-hidden={proof.hidden || undefined} inert={proof.hidden} style={{ "--d": `${STAGGER[index] ?? 120}ms` } as CSSProperties}>
                         <div>
-                            <Proof candidate={proof.candidate} number={proof.number} requestId={request.id} roles={roles} names={names} run={run} artifact={artifact}
+                            <Proof candidate={proof.candidate} number={proof.number} requestId={request.id} roles={roles} names={names} today={today} run={run} artifact={artifact}
                                 actionable={done && !artifact && proof.candidate.status === "READY"} />
                         </div>
                     </div>
@@ -203,13 +238,18 @@ export default function ProofsPage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
-    const handleFailure = useCallback((reason: unknown, fallback: string) => {
+    /** What went wrong, in words; null when the answer is to sign in again. */
+    const explain = useCallback((reason: unknown, fallback: string): string | null => {
         if (reason instanceof AuthenticationRequiredError || (reason instanceof ApiClientError && reason.status === 401)) {
             router.replace("/");
-            return;
+            return null;
         }
-        setError(reason instanceof Error ? reason.message : fallback);
+        return reason instanceof Error ? reason.message : fallback;
     }, [router]);
+    const handleFailure = useCallback((reason: unknown, fallback: string) => {
+        const message = explain(reason, fallback);
+        if (message) setError(message);
+    }, [explain]);
 
     const refresh = useCallback(async () => {
         try {
@@ -251,12 +291,14 @@ export default function ProofsPage() {
         try {
             await operation();
             await refresh();
-            return true;
+            return null;
         } catch (reason) {
-            handleFailure(reason, "That action could not be completed.");
-            return false;
+            return explain(reason, "That action could not be completed.");
         }
-    }, [refresh, handleFailure]);
+    }, [refresh, explain]);
+
+    const [today] = useState(() => localDate(new Date(), browserTimeZone()));
+    const [showAllFrom, setShowAllFrom] = useState(false);
 
     // Name the moments: the request returns ids only, so look them up in the activity of the 31 days up to it.
     // If that call fails the page still works; notes then read "Earlier work".
@@ -289,11 +331,13 @@ export default function ProofsPage() {
     const heading = request ? requestHeading(request.scope, request.scope?.type === "CHANGE_SETS" ? request.scope.changeSetIds.map(id => names.get(id)) : targets) : { title: "Proofs", more: 0 };
     const changeSetCount = request?.changeSets.length ?? 0;
     const momentsRead = changeSetCount - context;
+    const pickedIds = request?.scope?.type === "CHANGE_SETS" ? request.scope.changeSetIds : [];
+    const fromCapped = pickedIds.length > FROM_CAP + 1 && !showAllFrom;
     const readFrom = `${momentCount(momentsRead)}${context ? `, ${context} more for context` : ""}`;
 
     return (
         <AppShell user={user} repositories={repositories} current="proofs" currentRequestId={requestId} currentRequestStatus={request?.status}
-            crumbs={<><Link href="/dashboard" className="m-press">Compose</Link><span aria-hidden="true">/</span><b>{repository ? `${repository.name} · ${heading.title}` : heading.title}</b></>}
+            crumbs={<><Link href="/dashboard" className="m-press">Compose</Link><span aria-hidden="true">/</span><b title={heading.title}>{repository ? `${repository.name} · ${heading.title}` : heading.title}</b></>}
             end={phase ? <><span className="dk-dot" data-tone={phaseTone[phase]} /><Swap k={`${phase}:${request?.artifacts.length ?? 0}`}>{statusLabel(phase, request?.artifacts.length ?? 0, request?.artifactTypes.length ?? 0)}</Swap></> : undefined}>
             {loading && !request && <p className="dk-loading" role="status">Loading the proofs…</p>}
 
@@ -309,15 +353,16 @@ export default function ProofsPage() {
             {request && phase && (
                 <div className="dk-doc">
                     <p className="dk-kicker">{repository ? `${repository.owner}/${repository.name}` : "Repository"}</p>
-                    <h1 className="dk-h2">{heading.title}{heading.more > 0 && <span className="dk-h2-more"> and {heading.more} more</span>}</h1>
+                    <h1 className="dk-h2" data-long={heading.title.length > LONG_HEADING || undefined}>{heading.title}{heading.more > 0 && <span className="dk-h2-more"> and {heading.more} more</span>}</h1>
                     <dl className="dk-props">
                         {request.scope?.type === "CHANGE_SETS" ? (
                             <><dt>From</dt><dd>
                                 <ul className="dk-from">
-                                    {request.scope.changeSetIds.map(id => (
-                                        <li key={id}>{names.has(id) ? momentLabel(names.get(id)!) : "Earlier work"}</li>
+                                    {pickedIds.slice(0, fromCapped ? FROM_CAP : undefined).map(id => (
+                                        <li key={id}>{names.has(id) ? momentLabel(names.get(id)!, today) : "Earlier work"}</li>
                                     ))}
                                 </ul>
+                                {pickedIds.length > FROM_CAP + 1 && <button type="button" className="dk-more" aria-expanded={showAllFrom} onClick={() => setShowAllFrom(value => !value)}>{fromCapped ? `Show all ${pickedIds.length}` : "Show fewer"}</button>}
                             </dd></>
                         ) : (
                             <><dt>Range</dt><dd>{scopePhrase(request.scope)}</dd></>
@@ -340,7 +385,7 @@ export default function ProofsPage() {
 
                     {error && <p role="alert" className="dk-alert">{error}</p>}
 
-                    {request.artifactTypes.map(type => <FormatSection key={type} type={type} request={request} roles={roles} names={names} run={run} />)}
+                    {request.artifactTypes.map(type => <FormatSection key={type} type={type} request={request} roles={roles} names={names} today={today} run={run} />)}
                 </div>
             )}
         </AppShell>

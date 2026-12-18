@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ArtifactCandidate } from "./api.js";
-import { addDays, arrangeProofs, lookupWindow, momentLabel, requestHeading, statusLabel, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, isRetrying, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
+import { addDays, arrangeProofs, dayName, formatCount, quoteOpening, lookupWindow, momentLabel, requestHeading, statusLabel, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, isRetrying, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
 
 function candidate(id: string, ordinal: number, status: ArtifactCandidate["status"]): ArtifactCandidate {
     return {
@@ -174,8 +174,25 @@ describe("naming a request's moments", () => {
     const bump = { headline: "Update dependencies", date: "2026-12-09", routine: true };
 
     it("labels a moment by day and headline, never by id", () => {
-        assert.equal(momentLabel(renew), "Tue · Renew sessions in middleware");
-        assert.equal(momentLabel(bump), "Wed · Housekeeping");
+        assert.equal(momentLabel(renew, renew.date), "Tue · Renew sessions in middleware");
+        assert.equal(momentLabel(bump, bump.date), "Wed · Housekeeping");
+    });
+
+    it("adds the date to a day outside this week, so two Mondays read differently", () => {
+        assert.equal(dayName("2026-12-14", "2026-12-16"), "Mon");
+        assert.equal(dayName("2026-12-07", "2026-12-16"), "Mon 7 Dec");
+        assert.equal(dayName("2026-12-13", "2026-12-14"), "Sun 13 Dec");
+    });
+
+    it("separates thousands", () => {
+        assert.equal(formatCount(1), "1");
+        assert.equal(formatCount(184_203), "184,203");
+    });
+
+    it("shortens only quotes that are clearly long, without splitting an emoji", () => {
+        assert.equal(quoteOpening("fix: login"), null);
+        assert.equal(quoteOpening("a".repeat(150)), null);
+        assert.equal(quoteOpening("🚢".repeat(200)), `${"🚢".repeat(120)}…`);
     });
 
     it("heads a picked-moments request with its first real moment and a count", () => {
