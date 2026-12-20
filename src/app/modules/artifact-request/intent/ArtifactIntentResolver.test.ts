@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ActivityMapEntry, ArtifactRequestScope } from "../../../../domain/types.js";
-import type { GeminiClient } from "../../llm/GeminiClient.js";
+import type { LlmClient } from "../../llm/LlmClient.js";
 import { ArtifactIntentResolver } from "./ArtifactIntentResolver.js";
 
 const activity: ActivityMapEntry[] = [{
@@ -14,7 +14,7 @@ const activity: ActivityMapEntry[] = [{
     deletions: 1,
 }];
 
-function fakeClient(output: unknown, onCall?: (input: { user: string; system?: string }) => void): Pick<GeminiClient, "completeJson"> {
+function fakeClient(output: unknown, onCall?: (input: { user: string; system?: string }) => void): LlmClient {
     return {
         async completeJson<T>(input: { schema: import("zod").ZodType<T>; user?: string; system?: string }): Promise<T> {
             if (input.user !== undefined) onCall?.({ user: input.user, ...(input.system !== undefined ? { system: input.system } : {}) });

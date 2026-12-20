@@ -37,7 +37,7 @@ Supported artifact types are `X_POST` and `LINKEDIN_POST`. Supported scopes are 
 ### Reliability
 
 - **Outbox:** the request and an outbox row are written in one transaction, and the event is sent right away. If that send fails, the `dispatch-artifact-generation-outbox` cron (every 15 minutes) redelivers undelivered rows.
-- **Provider overloads:** Gemini 503 responses are retried in-process after 1s, 2s and 4s, before Inngest's own step retries.
+- **Provider overloads:** 503 responses from the LLM provider are retried in-process after 1s, 2s and 4s, before Inngest's own step retries.
 - **Failed requests:** only failures that can clear up on their own (network errors, timeouts, 408, 429, 5xx) are retried. Inngest retries the step `GENERATION_STEP_RETRIES` times (default 1). Then `onFailure` marks the request `FAILED`, waits (1m, then 5m), requeues it as `PENDING` and sends a new event, up to `GENERATION_MAX_REQUEUES` times (default 2). That is at most 6 runs per request.
 - **Rejected drafts:** a platform with no valid draft is generated again in the same run, up to `GENERATION_FRESH_ATTEMPTS` times (default 1, 0 turns it off), and then fails for good.
 - **Permanent failures:** other 4xx responses and configuration errors stop at once. When any platform fails for good, the request stops retrying. Unusable model output gets one more try. Either way the request is marked exhausted (`generation_retry_exhausted_at`) when it stops for good.
@@ -79,10 +79,14 @@ cd frontend && npm ci && npm run dev   # frontend on :3000
 | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_CALLBACK_URL` | GitHub App user OAuth |
 | `APP_ORIGIN` | Exact frontend origin for credentialed CORS and Origin checks |
 | `AUTH_COOKIE_SECURE` | `true` for HTTPS deployments; `false` only for local HTTP |
-| `GEMINI_API_KEY` | Gemini API key |
+| `LLM_PROVIDER` | `gemini` (default) or `cloudflare`. The app never falls back from one to the other. |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Workers AI credentials, required for `cloudflare` |
+| `LLM_GENERATION_MODEL`, `LLM_SCOPE_MODEL` | Workers AI model IDs, required for `cloudflare` (tested: `@cf/google/gemma-4-26b-a4b-it`) |
+| `CLOUDFLARE_REASONING_TOKENS` | Extra output tokens for reasoning. `0` (default) turns reasoning off. |
+| `GEMINI_API_KEY` | Gemini API key, required for `gemini` |
 | `GEMINI_GENERATION_MODEL`, `GEMINI_SCOPE_MODEL` | Model IDs for generation and scope interpretation |
 
-`LLM_*` and `OPENROUTER_*` names are still accepted as legacy aliases for the `GEMINI_*` variables.
+With `LLM_PROVIDER=gemini`, `LLM_*` and `OPENROUTER_*` names are still accepted as legacy aliases for the `GEMINI_*` variables. Keep the `GEMINI_*` names set if you may switch back, or Gemini will be asked for the Cloudflare model.
 
 The frontend reads `NEXT_PUBLIC_API_BASE_URL`. It is inlined at build time, so redeploy after changing it.
 

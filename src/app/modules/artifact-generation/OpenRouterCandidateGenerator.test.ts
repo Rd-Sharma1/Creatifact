@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { z } from "zod";
 import type { ArtifactGenerationContext, GenerationCandidateInput } from "../../../domain/types.js";
-import type { GeminiClient } from "../llm/GeminiClient.js";
+import type { LlmClient } from "../llm/LlmClient.js";
 import type { CandidateValidator } from "./CandidateValidator.js";
 import { OpenRouterCandidateGenerator } from "./OpenRouterCandidateGenerator.js";
 
@@ -25,7 +25,7 @@ type CapturedPrompt = {
     promptVersion?: string;
 };
 
-function modelClient(candidates: GenerationCandidateInput[], onCall?: (input: CapturedPrompt) => void): Pick<GeminiClient, "completeJson"> {
+function modelClient(candidates: GenerationCandidateInput[], onCall?: (input: CapturedPrompt) => void): LlmClient {
     return {
         async completeJson<T>(input: {
             schema: import("zod").ZodType<T>;
@@ -86,7 +86,7 @@ describe("OpenRouterCandidateGenerator", () => {
         assert.ok(exampleMatch);
         const example: unknown = JSON.parse(exampleMatch[1]!);
         assert.doesNotThrow(() => prompt.schema.parse(example));
-        assert.equal(prompt.promptVersion, "candidate-generation.v2");
+        assert.equal(prompt.promptVersion, "candidate-generation.v3");
     });
 
     it("sanitizes instructions and evidence before candidate generation and retains useful code", async () => {
