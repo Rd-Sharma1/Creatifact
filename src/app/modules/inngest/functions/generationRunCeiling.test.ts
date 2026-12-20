@@ -7,13 +7,14 @@ import { UpstreamProviderError } from "../../../common/errors.js";
 import type { ArtifactGenerationPersistence } from "../../artifact-generation/ArtifactGenerationPersistenceService.js";
 import { ArtifactGenerationWorkflowService } from "../../artifact-generation/ArtifactGenerationWorkflowService.js";
 import { OpenRouterCandidateGenerator } from "../../artifact-generation/OpenRouterCandidateGenerator.js";
+import { GenerationPausedError } from "../../usage/GlobalAiBudget.js";
 import { artifactGeneration, handleArtifactGenerationFailure, isPermanentGenerationFailure, toGenerationStepError } from "./artifactGeneration.js";
 
 const requestId = "9b2f6c1e-4d7a-4f0b-8c3e-2a1d5e6f7a8b";
 const limits = readGenerationRetryLimits({});
 
 /** Plays Inngest's part: step retries, then onFailure, then any event onFailure sends. Every LLM call goes through `callLlm`. */
-async function runToCompletion(types: ArtifactType[], callLlm: (type: ArtifactType) => Promise<unknown>, freshAttempts = limits.freshAttempts) {
+async function runToCompletion(types: ArtifactType[], callLlm: (type: ArtifactType) => Promise<unknown>, freshAttempts = limits.freshAttempts, checkBudget = async () => {}) {
     const row = { status: "PENDING" as ArtifactRequestStatus, requeues: 0, exhausted: false };
     const persistence: ArtifactGenerationPersistence = {
         async markGenerating() {
@@ -48,6 +49,7 @@ async function runToCompletion(types: ArtifactType[], callLlm: (type: ArtifactTy
         persistence,
         () => {},
         freshAttempts,
+        { assertAvailable: checkBudget },
     );
 
     let runs = 0;
@@ -107,6 +109,15 @@ describe("generation run ceiling", () => {
             assert.equal(result.llmCalls, 6);
             assert.deepEqual(result.row, { status: "FAILED", requeues: 2, exhausted: true });
         }
+    });
+
+    it("fails for good without an LLM call when the AI budget is paused", async () => {
+        const result = await runToCompletion(["X_POST"], async () => assert.fail("no LLM call expected"), 1, async () => {
+            throw new GenerationPausedError(null);
+        });
+        assert.equal(result.runs, 1);
+        assert.equal(result.llmCalls, 0);
+        assert.deepEqual(result.row, { status: "FAILED", requeues: 0, exhausted: true });
     });
 
     it("stops after two runs when the provider's output stays unusable", async () => {

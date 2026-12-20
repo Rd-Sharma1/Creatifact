@@ -68,6 +68,14 @@ describe("CandidateValidator", () => {
         assert.equal(reviews, 0);
     });
 
+    it("checks the rules without an AI call", () => {
+        const validator = new CandidateValidator({ completeJson: async () => assert.fail("no AI call expected") });
+        assert.equal(validator.checkRules({ type: "X_POST", candidate, evidence }).length, 1);
+        for (const content of ["x".repeat(281), "Contact dev@example.com"]) {
+            assert.throws(() => validator.checkRules({ type: "X_POST", candidate: { ...candidate, content }, evidence }), CandidateValidationError);
+        }
+    });
+
     it("enforces X character limit deterministically", async () => {
         const validator = new CandidateValidator(fakeClient({
             factuallySupported: true, followsInstructions: true, safe: true, sufficientEvidence: true, reasons: [],

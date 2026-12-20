@@ -88,9 +88,9 @@ export async function editArtifactCandidate(input: {
         content: input.content,
         claims: [...claimsByText].map(([claim, evidence]) => ({ claim, evidence })),
     };
-    await candidateValidator.validate({
+    // An edit is the user's own wording, so it gets the rule checks but no AI review.
+    candidateValidator.checkRules({
         type: initialCandidate.type,
-        instructions: context.artifactRequest.instructions,
         candidate,
         evidence: context.evidence,
     });

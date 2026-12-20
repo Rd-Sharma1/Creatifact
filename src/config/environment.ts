@@ -102,7 +102,7 @@ export function readEnvironment(input: NodeJS.ProcessEnv = process.env): Environ
     return parseEnvironment(environmentSchema, input);
 }
 
-function parseEnvironment<T>(schema: z.ZodType<T>, input: NodeJS.ProcessEnv): T {
+export function parseEnvironment<T>(schema: z.ZodType<T>, input: NodeJS.ProcessEnv): T {
     const parsed = schema.safeParse(input);
     if (!parsed.success) {
         throw new ConfigurationError({

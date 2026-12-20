@@ -43,6 +43,8 @@ export type LlmUsage = {
     completion_tokens?: number | undefined;
     total_tokens?: number | undefined;
     cost?: number | undefined;
+    /** The provider's own billing unit, when it reports one. */
+    units?: number | undefined;
 };
 
 export type LlmReply = { content: string | null; usage?: LlmUsage | undefined; finishReason?: string | undefined };
@@ -167,6 +169,7 @@ export abstract class HttpLlmClient implements LlmClient {
                 outputTokens: usage?.completion_tokens,
                 totalTokens: usage?.total_tokens,
                 cost: usage?.cost,
+                usageUnits: usage?.units,
             });
         }
     }
@@ -201,6 +204,7 @@ export abstract class HttpLlmClient implements LlmClient {
             outputTokens: run.outputTokens,
             totalTokens: run.totalTokens,
             cost: run.cost,
+            usageUnits: run.usageUnits,
         });
         try {
             await this.telemetry.record(run);
