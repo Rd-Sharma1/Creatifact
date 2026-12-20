@@ -15,8 +15,9 @@ Workers AI content and gives 10,000 neurons/day free (reset 00:00 UTC).
 2. Provider swap (section 4): start now. The model name is config; the choice comes from the
    quality test in the strategy session.
 3. Daily cap (section 2).
-4. Per-user limits (section 3).
-5. Two-call pipeline (section 6): **wait** for the model choice.
+4. Request expiry and daily cleanup (section 7). Must land before the per-user limits.
+5. Per-user limits (section 3).
+6. Two-call pipeline (section 6): after the invite-only stage starts.
 
 Tests use fake LLM clients. Don't make live Cloudflare calls: both sessions share one daily
 allowance, and the quality test needs it.
@@ -37,7 +38,8 @@ Ground rules (from AGENTS.md and the 2026-12-16 decisions):
 | 3 | Per-user limits | 3/day, 10/month, 1 at a time; `user_id` column; 429 |
 | 4 | Provider swap to Cloudflare | No fallback to free Gemini |
 | 5 | Privacy notice + limit copy in UI | Wording still to be approved |
-| 6 | Two-call pipeline | Waits for the model choice |
+| 6 | Two-call pipeline | After the invite-only stage starts |
+| 7 | Request expiry and daily cleanup | Quick retries only; expire after 10 minutes; the 15-minute cron goes |
 
 Show the owner each generated migration before running it.
 
@@ -255,11 +257,51 @@ Ship the privacy line only once production runs on Cloudflare.
 
 ---
 
-## 6. Two-call pipeline (wait for the model choice)
+## 6. Two-call pipeline (later)
 
 One call drafts every requested platform and one call reviews all candidates. Save results per
 `(artifactRequestId, artifactType)` and redo only a failed platform with a single-platform
 call, so a success is never regenerated (AGENTS.md).
+
+---
+
+## 7. Request expiry and daily cleanup ✔ (approved 2026-12-20)
+
+Why: a draft that arrives 15 minutes late is worth little. Users aren't notified, and most have
+tried again or left. The 15-minute outbox cron has no age limit, so it can draft an abandoned
+request and spend allowance on a duplicate.
+
+### Change
+
+1. **Quick retries only.** One immediate retry, then one requeue after 1 minute: at most 4 runs.
+   This is the existing settings plus `GENERATION_MAX_REQUEUES=1`.
+2. **Expire after 10 minutes** (config, measured from the request's creation). An expired
+   request is `FAILED` with no retries left; it is never deleted here.
+   - A workflow run or requeue that finds an expired request marks it failed and makes no LLM call.
+   - Reads, and the "1 at a time" count, treat an old `PENDING` or `GENERATING` request as
+     expired straight away, so a stuck one can't block the user until the cleanup runs.
+3. **If Inngest can't be reached** when the request is created, mark it failed at once and
+   return the error. If the event did get through, it must not draft that failed request.
+4. **Replace the 15-minute cron with one daily cleanup** that marks leftover expired requests
+   as failed. It never sends generation events. Leave the outbox table in place; dropping it
+   would be a separate migration.
+5. **Frontend:** "Didn't finish" with a **Try again** button that keeps the user's selection,
+   platforms and note, using the existing create endpoint. Failed requests don't count
+   towards the user's limits.
+
+This replaces the earlier plan to move the outbox sweep into the API process.
+
+### Before removing the cron in production
+
+On Render's free plan the API sleeps after 15 idle minutes, and the cron's calls happen to keep
+it awake. GitHub doesn't automatically redeliver a webhook that fails during a cold start, so
+pushes could be lost. The owner sets up an external ping of `/health/live` every 10 minutes first.
+
+### Done when
+
+- A request older than the limit never causes an LLM call, whatever path reaches it.
+- A stuck request stops blocking new drafts after 10 minutes without the cleanup running.
+- A failed send leaves no pending request behind.
 
 ---
 
@@ -270,4 +312,3 @@ call, so a success is never regenerated (AGENTS.md).
 2. Measuring activation: share of installs with something to draft on day one, requests
    with no ChangeSets in scope, share of new users who pick a draft.
 3. Invite-only gate (about 25 users a week).
-4. Moving the outbox sweep in-process (already agreed, waiting for go-ahead).
