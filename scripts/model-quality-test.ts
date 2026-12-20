@@ -37,10 +37,15 @@ const QUOTE_HINT = [
     "A short exact quote of 4-12 words is better than a long one.",
 ].join(" ");
 
-/** Small open models otherwise repeat the commit message as the post. */
+/** Written from the owner's blind ratings: coverage, value and product voice matter more than patch detail. */
 const STYLE_HINT = [
-    "Write each post in the developer's own voice, as someone telling peers what they built and how it behaves now.",
-    "Do not restate the commit message. Use two or three full sentences: first what changed, then a concrete supported detail from the patch that makes it interesting.",
+    "Write like a polished product update: natural, confident and easy to read, in two or three full sentences.",
+    "First work out everything this work delivers, and cover each significant change instead of picking one small detail.",
+    "Lead with what people can now do or what works better, then how it works if that adds interest. Say what the work is a foundation for only when the evidence shows it.",
+    "Use plain words a reader outside the project understands. Leave out environment variables, function names, file names, logging and other internals unless they are the point of the work.",
+    "Do not repeat the commit message, and never use an unexplained internal name or metaphor from it.",
+    // An unescaped double quote ends the JSON string early, and Gemma then emits whitespace until max_tokens.
+    "Inside the post text, use single quotes for any on-screen label and never double quotes.",
     "Quotes belong only in the evidence fields. Never put ChangeSet IDs or other identifiers in the post text.",
 ].join(" ");
 
@@ -66,6 +71,11 @@ const MODELS: Record<string, ModelSpec> = {
         neurons: { input: 31_818, output: 68_182 },
         reasoningHeadroom: 1_500,
         body: { reasoning_effort: "low" },
+    },
+    "glm-4.7": {
+        id: "@cf/zai-org/glm-4.7-flash",
+        neurons: { input: 5_500, output: 36_400 },
+        body: { chat_template_kwargs: { enable_thinking: false } },
     },
     gemini: { id: process.env.GEMINI_GENERATION_MODEL ?? "gemini-3-flash-preview" },
 };
