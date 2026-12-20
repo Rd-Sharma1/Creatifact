@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { ArtifactCandidateEvidence, ArtifactEvidenceItem, ArtifactGenerationTrace, ArtifactType, GenerationCandidateInput } from "../../../domain/types.js";
 import { DomainValidationError } from "../../common/errors.js";
-import { GeminiClient, geminiClient } from "../llm/GeminiClient.js";
+import type { LlmClient } from "../llm/LlmClient.js";
+import { llmClient } from "../llm/llmProvider.js";
 import { sanitizeEvidenceForModel, sanitizeModelText } from "../llm/ModelInputSanitizer.js";
 
 const evaluationSchema = z.object({
@@ -38,7 +39,7 @@ export function locateQuote(source: string, quote: string): string | null {
 }
 
 export class CandidateValidator {
-    constructor(private readonly client: Pick<GeminiClient, "completeJson"> = geminiClient) {}
+    constructor(private readonly client: LlmClient = llmClient) {}
 
     async validate(input: {
         type: ArtifactType;
@@ -60,6 +61,11 @@ export class CandidateValidator {
             return sanitized.redactionCount > 0 || sanitized.unsafe;
         })) {
             throw new CandidateValidationError("SENSITIVE_OUTPUT", "Candidate contains a value that looks like a secret or personal data");
+        }
+
+        const content = input.candidate.content.toLowerCase();
+        if (input.evidence.some(item => content.includes(item.changeSetId.toLowerCase()))) {
+            throw new CandidateValidationError("INTERNAL_ID", "Candidate text contains an internal ChangeSet ID");
         }
 
         const evidence = sanitizeEvidenceForModel(input.evidence);

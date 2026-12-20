@@ -7,7 +7,7 @@ import type { ArtifactGenerationService } from "./ArtifactGenerationService.js";
 import { artifactGenerationService } from "./ArtifactGenerationService.js";
 import { ApplicationError, ConflictError } from "../../common/errors.js";
 import { writeLog, type StructuredLogFields, type LogSeverity } from "../../common/logger.js";
-import { GeminiError } from "../llm/GeminiClient.js";
+import { LlmProviderError } from "../llm/LlmClient.js";
 import { isTransientGenerationFailure } from "./generationFailure.js";
 import { CandidateValidationError } from "./CandidateValidator.js";
 import { readGenerationRetryLimits } from "../../../config/environment.js";
@@ -105,9 +105,9 @@ export class ArtifactGenerationWorkflowService {
                     transient,
                     errorName: error instanceof Error ? error.name : "UnknownError",
                     ...(error instanceof ApplicationError ? { errorCode: error.code } : {}),
-                    provider: error instanceof GeminiError ? "gemini" : undefined,
-                    ...(error instanceof GeminiError && error.providerStatus !== undefined ? { providerStatus: error.providerStatus } : {}),
-                    diagnosticCode: error instanceof GeminiError ? error.diagnosticCode : "UNEXPECTED_ERROR",
+                    provider: error instanceof LlmProviderError ? error.provider.toLowerCase() : undefined,
+                    ...(error instanceof LlmProviderError && error.providerStatus !== undefined ? { providerStatus: error.providerStatus } : {}),
+                    diagnosticCode: error instanceof LlmProviderError ? error.diagnosticCode : "UNEXPECTED_ERROR",
                 });
             }
         }
@@ -145,7 +145,7 @@ export class ArtifactGenerationWorkflowService {
                     type,
                     freshAttempt,
                     errorName: error instanceof Error ? error.name : "UnknownError",
-                    ...(error instanceof GeminiError ? { diagnosticCode: error.diagnosticCode, providerStatus: error.providerStatus } : {}),
+                    ...(error instanceof LlmProviderError ? { diagnosticCode: error.diagnosticCode, providerStatus: error.providerStatus } : {}),
                 });
             }
         }

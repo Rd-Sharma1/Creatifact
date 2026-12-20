@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ArtifactEvidenceItem, GenerationCandidateInput } from "../../../domain/types.js";
-import type { GeminiClient } from "../llm/GeminiClient.js";
+import type { LlmClient } from "../llm/LlmClient.js";
 import { CandidateValidationError, CandidateValidator, locateQuote } from "./CandidateValidator.js";
 
 const evidence: ArtifactEvidenceItem[] = [{
@@ -18,7 +18,7 @@ const candidate: GenerationCandidateInput = {
     }],
 };
 
-function fakeClient(result: unknown, onCall?: (input: { user: string }) => void): Pick<GeminiClient, "completeJson"> {
+function fakeClient(result: unknown, onCall?: (input: { user: string }) => void): LlmClient {
     return {
         async completeJson<T>(input: { schema: import("zod").ZodType<T>; user?: string }): Promise<T> {
             if (input.user !== undefined) onCall?.({ user: input.user });
@@ -55,6 +55,17 @@ describe("CandidateValidator", () => {
             factuallySupported: false, followsInstructions: true, safe: true, sufficientEvidence: false, reasons: ["Unsupported impact"],
         }));
         await assert.rejects(validator.validate({ type: "X_POST", instructions: null, candidate, evidence }), CandidateValidationError);
+    });
+
+    it("rejects post text containing a ChangeSet ID before asking the reviewer", async () => {
+        let reviews = 0;
+        const validator = new CandidateValidator(fakeClient({}, () => { reviews++; }));
+        const content = `Added token validation (${evidence[0]!.changeSetId.toUpperCase()}).`;
+        await assert.rejects(
+            validator.validate({ type: "X_POST", instructions: null, candidate: { ...candidate, content }, evidence }),
+            error => error instanceof CandidateValidationError && error.validationCode === "INTERNAL_ID",
+        );
+        assert.equal(reviews, 0);
     });
 
     it("enforces X character limit deterministically", async () => {

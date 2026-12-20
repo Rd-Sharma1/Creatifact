@@ -16,8 +16,18 @@ const generationRetrySchema = z.object({
     GENERATION_FRESH_ATTEMPTS: boundedCount(1, 5),
 });
 
+const llmSettingsSchema = z.object({
+    LLM_PROVIDER: z.preprocess(value => (value === "" ? undefined : value), z.enum(["gemini", "cloudflare"]).default("gemini")),
+    LLM_GENERATION_MODEL: optionalString(z.string().min(1)),
+    LLM_SCOPE_MODEL: optionalString(z.string().min(1)),
+    CLOUDFLARE_ACCOUNT_ID: optionalString(z.string().min(1)),
+    CLOUDFLARE_API_TOKEN: optionalString(z.string().min(1)),
+    CLOUDFLARE_REASONING_TOKENS: boundedCount(0, 8_000),
+});
+
 export const environmentSchema = z.object({
     ...generationRetrySchema.shape,
+    ...llmSettingsSchema.shape,
     PORT: z.coerce.number().int().min(1).max(65_535).default(8080),
     DATABASE_URL: optionalString(postgresUrlSchema),
     TEST_DATABASE_URL: optionalString(postgresUrlSchema),
@@ -42,8 +52,6 @@ export const environmentSchema = z.object({
     GEMINI_GENERATION_MODEL: optionalString(z.string().min(1)),
     GEMINI_SCOPE_MODEL: optionalString(z.string().min(1)),
     LLM_API_KEY: optionalString(z.string().min(1)),
-    LLM_GENERATION_MODEL: optionalString(z.string().min(1)),
-    LLM_SCOPE_MODEL: optionalString(z.string().min(1)),
     OPENROUTER_API_KEY: optionalString(z.string().min(1)),
     OPENROUTER_GENERATION_MODEL: optionalString(z.string().min(1)),
     OPENROUTER_SCOPE_MODEL: optionalString(z.string().min(1)),
@@ -60,6 +68,34 @@ export function readGenerationRetryLimits(input: NodeJS.ProcessEnv = process.env
         maxRequeues: limits.GENERATION_MAX_REQUEUES,
         freshAttempts: limits.GENERATION_FRESH_ATTEMPTS,
     };
+}
+
+export function readLlmSettings(input: NodeJS.ProcessEnv = process.env) {
+    const parsed = parseEnvironment(llmSettingsSchema, input);
+    return {
+        provider: parsed.LLM_PROVIDER,
+        cloudflare: {
+            accountId: parsed.CLOUDFLARE_ACCOUNT_ID,
+            apiToken: parsed.CLOUDFLARE_API_TOKEN,
+            generationModel: parsed.LLM_GENERATION_MODEL,
+            scopeModel: parsed.LLM_SCOPE_MODEL,
+            reasoningTokens: parsed.CLOUDFLARE_REASONING_TOKENS,
+        },
+    };
+}
+
+/** The first of these variables with a value; later names are legacy aliases of the first. */
+export function firstConfiguredEnv(...keys: string[]): string | undefined {
+    return keys.map(key => process.env[key]).find(value => value?.trim());
+}
+
+/** Variables the selected LLM provider still needs before the app is ready. */
+export function missingLlmVariables(): string[] {
+    const { provider } = readLlmSettings();
+    const required = provider === "cloudflare"
+        ? [["CLOUDFLARE_ACCOUNT_ID"], ["CLOUDFLARE_API_TOKEN"], ["LLM_GENERATION_MODEL"], ["LLM_SCOPE_MODEL"]]
+        : ["API_KEY", "GENERATION_MODEL", "SCOPE_MODEL"].map(name => [`GEMINI_${name}`, `LLM_${name}`, `OPENROUTER_${name}`]);
+    return required.filter(names => !firstConfiguredEnv(...names)).map(names => names[0]!);
 }
 
 export function readEnvironment(input: NodeJS.ProcessEnv = process.env): Environment {
