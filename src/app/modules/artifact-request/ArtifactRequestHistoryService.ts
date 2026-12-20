@@ -11,6 +11,7 @@ import {
     user_repository,
 } from "../../../db/schema.js";
 import { ARTIFACT_TYPES, type ArtifactRequestScope, type ArtifactRequestStatus, type ArtifactType } from "../../../domain/types.js";
+import { willRetryGeneration } from "./ArtifactGenerationRetryService.js";
 import { momentHeadline, type ActivityCommit } from "../repository/activity/RepositoryActivityService.js";
 
 export const artifactRequestHistoryQuerySchema = z.object({
@@ -48,6 +49,7 @@ export type ArtifactRequestHistoryItem = {
     scope: ArtifactRequestScope | null;
     artifactTypes: ArtifactType[];
     status: ArtifactRequestStatus;
+    willRetry: boolean;
     approvedTypes: ArtifactType[];
     headline: string | null;
     createdAt: Date;
@@ -71,6 +73,8 @@ export async function listArtifactRequestHistory(
             name: repository.name,
             scope: artifactRequestTable.scope,
             status: artifactRequestTable.status,
+            generationRetryExhaustedAt: artifactRequestTable.generationRetryExhaustedAt,
+            updatedAt: artifactRequestTable.updatedAt,
             createdAt: artifactRequestTable.createdAt,
             createdAtKey: sql<string>`${artifactRequestTable.createdAt}::text`,
         })
@@ -127,6 +131,7 @@ export async function listArtifactRequestHistory(
             scope: row.scope,
             artifactTypes: typesFor(requestedTypes, row.id),
             status: row.status,
+            willRetry: willRetryGeneration(row),
             approvedTypes: typesFor(approved, row.id),
             headline: headlines.get(row.id) ?? null,
             createdAt: row.createdAt,

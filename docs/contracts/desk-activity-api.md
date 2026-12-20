@@ -152,6 +152,7 @@ Newest first, across every repository the user can still access.
       "scope": { "type": "THIS_WEEK" },
       "artifactTypes": ["X_POST", "LINKEDIN_POST"],
       "status": "COMPLETED",
+      "willRetry": false,
       "approvedTypes": ["X_POST"],
       "headline": "Replace fixed-window limiter with sliding window",
       "createdAt": "2026-12-12T15:02:11Z"
@@ -163,6 +164,8 @@ Newest first, across every repository the user can still access.
 
 - `approvedTypes`: the artifact types that already have an `Artifact` (a selected candidate).
   Desk uses it for the green "approved" dot.
+- `willRetry`: `true` only while a `FAILED` request is waiting for another automatic try. When it is
+  `false`, a `FAILED` request has stopped for good. `GET /api/artifact-requests/:id` returns it too.
 - `headline`: the headline (endpoint 1 rules) of the request's newest **TARGET** ChangeSet, or
   `null` if it has none. Again deterministic.
 - `nextCursor`: `null` on the last page.

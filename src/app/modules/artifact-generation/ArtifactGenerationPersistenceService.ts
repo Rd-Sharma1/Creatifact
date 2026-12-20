@@ -57,7 +57,7 @@ export class ArtifactGenerationPersistenceService implements ArtifactGenerationP
 
     async markCancelled(artifactRequestId: string): Promise<void> {
         const [updated] = await db.update(artifactRequestTable)
-            .set({ status: "FAILED", updatedAt: new Date() })
+            .set({ status: "FAILED", generationRetryExhaustedAt: new Date(), updatedAt: new Date() })
             .where(and(eq(artifactRequestTable.id, artifactRequestId), eq(artifactRequestTable.status, "GENERATING")))
             .returning({ id: artifactRequestTable.id });
         if (updated) return;

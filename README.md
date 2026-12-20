@@ -139,9 +139,9 @@ The GitHub OAuth callback needs HTTPS, and the session cookie is `SameSite=Lax`.
 | `GET` | `/api/repositories` | Repositories the signed-in user is authorized for |
 | `GET` | `/api/repositories/activity-summary?from&to&timeZone` | Moments, commits and last activity per authorized repository in a range (at most 31 days) |
 | `GET` | `/api/repositories/:id/activity?from&to&timeZone` | The repository's ChangeSets ("moments") grouped by day in the user's time zone, with headline and housekeeping flag; never patches |
-| `GET` | `/api/artifact-requests?limit&cursor` | The user's requests newest first, with approved types and headline (cursor pagination) |
+| `GET` | `/api/artifact-requests?limit&cursor` | The user's requests newest first, with approved types, headline and `willRetry` (cursor pagination) |
 | `POST` | `/api/artifact-requests` | Create a request and queue generation. `scope` is optional; omit it to have the server interpret the instructions. `scope: { type: "CHANGE_SETS", changeSetIds }` picks moments directly; optional `timeZone` resolves day-based scopes in the user's zone. |
-| `GET` | `/api/artifact-requests/:id` | Status, resolved context, candidates and final Artifacts |
+| `GET` | `/api/artifact-requests/:id` | Status, `willRetry`, resolved context, candidates and final Artifacts |
 | `PATCH` | `/api/artifact-requests/:id/candidates/:candidateId` | Edit a candidate |
 | `POST` | `/api/artifact-requests/:id/candidates/:candidateId/select` | Select a candidate and create its Artifact |
 | `POST` | `/api/artifact-requests/:id/candidates/:candidateId/discard` | Discard a candidate |

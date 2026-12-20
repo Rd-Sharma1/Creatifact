@@ -1,6 +1,20 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../../../db/index.js";
 import { artifactRequestTable } from "../../../db/schema.js";
+import type { ArtifactRequestStatus } from "../../../domain/types.js";
+
+// Longer than the longest wait before a requeue (15 minutes). A request still FAILED after this is not coming back.
+const RETRY_STALE_MS = 30 * 60_000;
+
+/** Whether a failed request is still waiting for another try. */
+export function willRetryGeneration(
+    request: { status: ArtifactRequestStatus; generationRetryExhaustedAt: Date | null; updatedAt: Date },
+    now: Date = new Date(),
+): boolean {
+    return request.status === "FAILED"
+        && request.generationRetryExhaustedAt === null
+        && now.getTime() - request.updatedAt.getTime() < RETRY_STALE_MS;
+}
 
 export type RequeuedGenerationRequest = { artifactRequestId: string; attempt: number };
 
