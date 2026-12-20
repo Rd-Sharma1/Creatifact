@@ -71,6 +71,8 @@ export type ArtifactRequestHistoryItem = {
     scope: ArtifactRequestScope | null;
     artifactTypes: ArtifactType[];
     status: ArtifactRequestStatus;
+    /** True only while a failed request waits for another automatic try. Missing from an API older than this page. */
+    willRetry?: boolean;
     approvedTypes: ArtifactType[];
     headline: string | null;
     createdAt: string;
@@ -101,6 +103,8 @@ export type ArtifactRequestDetail = {
     instructions: string | null;
     scope: ArtifactRequestScope | null;
     status: ArtifactRequestStatus;
+    /** True only while a failed request waits for another automatic try. Missing from an API older than this page. */
+    willRetry?: boolean;
     createdAt: string;
     updatedAt: string;
     artifactTypes: ArtifactType[];

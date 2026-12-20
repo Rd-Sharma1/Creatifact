@@ -64,13 +64,9 @@ export function scopeTitle(scope: ArtifactRequestScope | null): string {
 
 export type RequestPhase = "QUEUED" | "DRAFTING" | "RETRYING" | "READY" | "SIGNED" | "FAILED";
 
-/**
- * A failed request isn't finished: the server tries again after 1, 5 and 15 minutes, about 43 minutes in all
- * (GENERATION_RETRY_BACKOFF). The API doesn't say whether tries are left, so a recent failure counts as still being retried.
- */
-const RETRY_WINDOW_MS = 45 * 60_000;
-export function isRetrying(status: ArtifactRequestStatus, createdAt: string, now: Date): boolean {
-    return status === "FAILED" && now.getTime() - new Date(createdAt).getTime() < RETRY_WINDOW_MS;
+/** Whether the server will try a failed request again. It says so in `willRetry`; without that, promise nothing. */
+export function isRetrying(request: { status: ArtifactRequestStatus; willRetry?: boolean }): boolean {
+    return request.status === "FAILED" && request.willRetry === true;
 }
 
 export function requestPhase(status: ArtifactRequestStatus, approvedTypes: number, requestedTypes: number, retrying = false): RequestPhase {
@@ -205,7 +201,7 @@ export function historyTitle(item: ArtifactRequestHistoryItem): string {
 /** Status in words, never a coloured dot: "drafting…", "didn’t finish", or when it was made. */
 export function historyStatus(item: ArtifactRequestHistoryItem, now: Date): string {
     if (item.status === "PENDING" || item.status === "GENERATING") return "drafting…";
-    if (item.status === "FAILED") return isRetrying(item.status, item.createdAt, now) ? "trying again…" : "didn’t finish";
+    if (item.status === "FAILED") return isRetrying(item) ? "trying again…" : "didn’t finish";
     return relativeTime(item.createdAt, now);
 }
 

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, ArrowDown01Icon, Linkedin01Icon, NewTwitterIcon } from "@hugeicons/core-free-icons";
 import { getActivitySummary, listArtifactRequests, logout, type ActivitySummary, type ArtifactRequestHistoryItem, type AuthorizedRepository, type CurrentUser } from "@/lib/api";
-import { browserTimeZone, formatCount, groupByOwner, historyStatus, historyTitle, localDate, typeName, week } from "@/lib/presentation";
+import { browserTimeZone, formatCount, groupByOwner, historyStatus, historyTitle, localDate, typeName, week, type RequestPhase } from "@/lib/presentation";
 
 /**
  * This week's commit counts per repository and the most recent requests. The sidebar is secondary: when either
@@ -41,8 +41,8 @@ type AppShellProps = {
     end?: ReactNode;
     /** The request on screen, so its row in Recent reads as the current page. */
     currentRequestId?: string;
-    /** Its status, so the sidebar reloads when a draft finishes instead of still saying "drafting…". */
-    currentRequestStatus?: ArtifactRequestHistoryItem["status"];
+    /** Where it stands, so the sidebar reloads when a draft finishes or stops being retried, instead of showing old news. */
+    currentRequestStatus?: RequestPhase;
     children: ReactNode;
 };
 
