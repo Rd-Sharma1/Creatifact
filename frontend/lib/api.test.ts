@@ -7,6 +7,8 @@ import {
     createArtifactRequest,
     discardCandidate,
     editCandidate,
+    getArtifactRequest,
+    listArtifactRequests,
     resolveApiUrl,
     resolveApiRequestUrl,
     selectCandidate,
@@ -120,6 +122,21 @@ describe("frontend API client", () => {
             assert.match(calls[1]!.url, /\/api\/artifact-requests\/request-id\/candidates\/candidate-id$/);
             assert.deepEqual(calls.map(call => call.credentials), ["include", "include", "include", "include"]);
             assert.deepEqual(calls.map(call => call.signal), [undefined, undefined, undefined, undefined]);
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    });
+
+    it("passes willRetry through from a request and from the list, and leaves it missing when the API does", async () => {
+        const originalFetch = globalThis.fetch;
+        const replies: unknown[] = [
+            { id: "r", status: "FAILED", willRetry: true },
+            { items: [{ id: "r", status: "FAILED", willRetry: false }, { id: "old", status: "FAILED" }], nextCursor: null },
+        ];
+        globalThis.fetch = async () => Response.json(replies.shift());
+        try {
+            assert.equal((await getArtifactRequest("r")).willRetry, true);
+            assert.deepEqual((await listArtifactRequests()).items.map(item => item.willRetry), [false, undefined]);
         } finally {
             globalThis.fetch = originalFetch;
         }

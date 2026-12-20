@@ -149,13 +149,13 @@ describe("recent requests", () => {
         assert.equal(relativeTime("2026-12-10T12:00:00Z", now), "yesterday");
     });
 
-    it("says a recent failure is still being retried, and an old one isn't", () => {
-        const failed = (minutes: number) => isRetrying("FAILED", base.createdAt, new Date(Date.parse(base.createdAt) + minutes * 60_000));
-        assert.equal(failed(6), true);
-        assert.equal(failed(43), true);
-        assert.equal(failed(46), false);
-        assert.equal(isRetrying("COMPLETED", base.createdAt, new Date(base.createdAt)), false);
-        assert.equal(historyStatus({ ...base, status: "FAILED" }, new Date("2026-12-11T12:06:00Z")), "trying again…");
+    it("says a failure is being retried only when the server says so, whatever its age", () => {
+        const justNow = new Date(base.createdAt);
+        assert.equal(historyStatus({ ...base, status: "FAILED", willRetry: true }, now), "trying again…");
+        assert.equal(historyStatus({ ...base, status: "FAILED", willRetry: false }, justNow), "didn’t finish");
+        // An API older than this page doesn't send willRetry.
+        assert.equal(historyStatus({ ...base, status: "FAILED" }, justNow), "didn’t finish");
+        assert.equal(isRetrying({ status: "COMPLETED", willRetry: true }), false);
     });
 
     it("titles a request by its headline", () => {

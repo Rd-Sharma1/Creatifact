@@ -76,8 +76,9 @@ function recent(data: Dataset): ArtifactRequestHistoryItem[] {
     return [
         item(0, { headline: worstSeeds[0]!.headline, status: "GENERATING", artifactTypes: ["X_POST", "LINKEDIN_POST"], createdAt: ago(3) }),
         item(1, { headline: worstSeeds[2]!.headline, artifactTypes: ["X_POST", "LINKEDIN_POST"], approvedTypes: ["X_POST", "LINKEDIN_POST"], createdAt: ago(60 * 24 * 330) }),
-        item(2, { headline: null, status: "FAILED", createdAt: ago(60 * 24 * 12) }),
-        item(3, { headline: worstSeeds[5]!.headline, status: "FAILED", createdAt: ago(8) }),
+        // Failed for good minutes ago: being recent must not read as "trying again…".
+        item(2, { headline: null, status: "FAILED", willRetry: false, createdAt: ago(6) }),
+        item(3, { headline: worstSeeds[5]!.headline, status: "FAILED", willRetry: true, createdAt: ago(8) }),
         item(4, { headline: "fix", createdAt: ago(0) }),
         // A worker that died: still GENERATING days later.
         item(5, { headline: worstSeeds[4]!.headline, status: "GENERATING", createdAt: ago(60 * 24 * 3) }),
@@ -119,9 +120,9 @@ function request(data: Dataset, id: string): ArtifactRequestDetail {
     const x2 = candidate(2, "X_POST", 1, "x", "It works now.", [{ claim: "It works", changeSetId: uuid(9, 99), quote: "itworksnow!!" }], "DISCARDED");
     const l = candidate(3, "LINKEDIN_POST", 0, "The whole story", linkedIn, x.evidence.slice(0, 2));
     if (data === "drafting") return { ...base, status: "GENERATING" };
-    if (data === "retrying") return { ...base, status: "FAILED" };
-    if (data === "failed") return { ...base, status: "FAILED", createdAt: ago(60 * 5) };
-    if (data === "partial") return { ...base, status: "FAILED", candidates: [x] };
+    if (data === "retrying") return { ...base, status: "FAILED", willRetry: true };
+    if (data === "failed") return { ...base, status: "FAILED", willRetry: false };
+    if (data === "partial") return { ...base, status: "FAILED", willRetry: true, candidates: [x] };
     if (data === "signed") return { ...base, candidates: [{ ...x, status: "SELECTED" }, l], artifacts: [{ id: uuid(7, 1), artifactRequestId: id, type: "X_POST", content: x.content, createdAt: now }] };
     return { ...base, candidates: [x, x2, l] };
 }

@@ -185,7 +185,7 @@ function FormatSection({ type, request, roles, names, today, run }: { type: Arti
     const artifact = request.artifacts.find(item => item.type === type);
     const done = terminal(request.status);
     // This format is still being tried: the other one may already have proofs to sign.
-    const waiting = candidates.length === 0 && (!done || isRetrying(request.status, request.createdAt, new Date()));
+    const waiting = candidates.length === 0 && (!done || isRetrying(request));
     const { proofs, setAside, others } = arrangeProofs(candidates, { approved: Boolean(artifact), showSetAside, showOthers });
     const signedShown = proofs.some(proof => proof.candidate.status === "SELECTED");
 
@@ -268,7 +268,7 @@ export default function ProofsPage() {
         const poll = async () => {
             const detail = await refresh();
             if (!active) return;
-            const retrying = detail !== null && isRetrying(detail.status, detail.createdAt, new Date());
+            const retrying = detail !== null && isRetrying(detail);
             if (!detail || retrying || !terminal(detail.status)) timer = setTimeout(() => { void poll(); }, retrying ? RETRY_POLL_MS : POLL_MS);
         };
         (async () => {
@@ -324,7 +324,7 @@ export default function ProofsPage() {
 
     const roles = useMemo(() => new Map((request?.changeSets ?? []).map(item => [item.id, item.role])), [request?.changeSets]);
     const repository = repositories.find(item => item.id === request?.repositoryId);
-    const retrying = request ? isRetrying(request.status, request.createdAt, new Date()) : false;
+    const retrying = request ? isRetrying(request) : false;
     const phase = request ? requestPhase(request.status, request.artifacts.length, request.artifactTypes.length, retrying) : null;
     const targets = (request?.changeSets ?? []).filter(item => item.role === "TARGET").map(item => names.get(item.id));
     const context = (request?.changeSets ?? []).filter(item => item.role === "SUPPORTING").length;
@@ -336,7 +336,7 @@ export default function ProofsPage() {
     const readFrom = `${momentCount(momentsRead)}${context ? `, ${context} more for context` : ""}`;
 
     return (
-        <AppShell user={user} repositories={repositories} current="proofs" currentRequestId={requestId} currentRequestStatus={request?.status}
+        <AppShell user={user} repositories={repositories} current="proofs" currentRequestId={requestId} currentRequestStatus={phase ?? undefined}
             crumbs={<><Link href="/dashboard" className="m-press">Compose</Link><span aria-hidden="true">/</span><b title={heading.title}>{repository ? `${repository.name} · ${heading.title}` : heading.title}</b></>}
             end={phase ? <><span className="dk-dot" data-tone={phaseTone[phase]} /><Swap k={`${phase}:${request?.artifacts.length ?? 0}`}>{statusLabel(phase, request?.artifacts.length ?? 0, request?.artifactTypes.length ?? 0)}</Swap></> : undefined}>
             {loading && !request && <p className="dk-loading" role="status">Loading the proofs…</p>}
