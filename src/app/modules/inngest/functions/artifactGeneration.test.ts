@@ -5,7 +5,7 @@ import { handleArtifactGenerationFailure } from "./artifactGeneration.js";
 
 const requestId = "9b2f6c1e-4d7a-4f0b-8c3e-2a1d5e6f7a8b";
 
-type FailureStepTools = Parameters<typeof handleArtifactGenerationFailure>[1];
+type FailureStepTools = Parameters<typeof handleArtifactGenerationFailure>[2];
 
 class RecordingSteps {
     readonly ran: string[] = [];
@@ -56,9 +56,10 @@ class MemoryRetryStore implements ArtifactGenerationRetryStore {
 describe("artifact generation onFailure retry", () => {
     it("marks the request failed before deciding whether to retry", async () => {
         const step = new RecordingSteps();
-        await handleArtifactGenerationFailure(requestId, step.tools(), {
+        await handleArtifactGenerationFailure(requestId, false, step.tools(), {
             markFailed: async () => {},
             retry: new MemoryRetryStore("FAILED", 0),
+            maxRequeues: 3,
         });
         assert.equal(step.ran[0], "mark-artifact-request-failed");
     });
@@ -74,7 +75,7 @@ describe("artifact generation onFailure retry", () => {
             return sleep(...args);
         }) as typeof sleep;
 
-        await handleArtifactGenerationFailure(requestId, tools, { markFailed: async () => {}, retry: store });
+        await handleArtifactGenerationFailure(requestId, false, tools, { markFailed: async () => {}, retry: store, maxRequeues: 3 });
 
         assert.equal(statusDuringSleep, "FAILED");
         assert.deepEqual(step.order, [
@@ -96,7 +97,7 @@ describe("artifact generation onFailure retry", () => {
             return sleep(...args);
         }) as typeof sleep;
 
-        const result = await handleArtifactGenerationFailure(requestId, tools, { markFailed: async () => {}, retry: store });
+        const result = await handleArtifactGenerationFailure(requestId, false, tools, { markFailed: async () => {}, retry: store, maxRequeues: 3 });
 
         assert.deepEqual(result, { outcome: "skipped" });
         assert.equal(store.attempts, 1);
@@ -107,7 +108,7 @@ describe("artifact generation onFailure retry", () => {
         for (const [previousAttempts, backoff] of [[0, "1m"], [1, "5m"], [2, "15m"]] as const) {
             const step = new RecordingSteps();
             const store = new MemoryRetryStore("FAILED", previousAttempts);
-            const result = await handleArtifactGenerationFailure(requestId, step.tools(), { markFailed: async () => {}, retry: store });
+            const result = await handleArtifactGenerationFailure(requestId, false, step.tools(), { markFailed: async () => {}, retry: store, maxRequeues: 3 });
 
             assert.deepEqual(result, { outcome: "retried", attempt: previousAttempts + 1 });
             assert.equal(store.status, "PENDING");
@@ -119,7 +120,7 @@ describe("artifact generation onFailure retry", () => {
     it("marks the request exhausted at the cap without sleeping or emitting", async () => {
         const step = new RecordingSteps();
         const store = new MemoryRetryStore("FAILED", 3);
-        const result = await handleArtifactGenerationFailure(requestId, step.tools(), { markFailed: async () => {}, retry: store });
+        const result = await handleArtifactGenerationFailure(requestId, false, step.tools(), { markFailed: async () => {}, retry: store, maxRequeues: 3 });
 
         assert.deepEqual(result, { outcome: "exhausted" });
         assert.equal(store.exhausted, true);
@@ -128,10 +129,21 @@ describe("artifact generation onFailure retry", () => {
         assert.deepEqual(step.eventIds, []);
     });
 
+    it("marks a permanent failure exhausted at once, without sleeping or emitting", async () => {
+        const step = new RecordingSteps();
+        const store = new MemoryRetryStore("FAILED", 0);
+        const result = await handleArtifactGenerationFailure(requestId, true, step.tools(), { markFailed: async () => {}, retry: store, maxRequeues: 3 });
+
+        assert.deepEqual(result, { outcome: "exhausted" });
+        assert.equal(store.exhausted, true);
+        assert.deepEqual(step.sleeps, []);
+        assert.deepEqual(step.eventIds, []);
+    });
+
     it("does nothing when the request is no longer FAILED", async () => {
         const step = new RecordingSteps();
         const store = new MemoryRetryStore("COMPLETED", 0);
-        const result = await handleArtifactGenerationFailure(requestId, step.tools(), { markFailed: async () => {}, retry: store });
+        const result = await handleArtifactGenerationFailure(requestId, false, step.tools(), { markFailed: async () => {}, retry: store, maxRequeues: 3 });
 
         assert.deepEqual(result, { outcome: "skipped" });
         assert.equal(store.status, "COMPLETED");

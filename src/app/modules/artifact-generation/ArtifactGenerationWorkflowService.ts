@@ -1,5 +1,5 @@
 import type { ArtifactGenerationContextService } from "./ArtifactGenerationContextService.js";
-import type { ArtifactCandidate, ArtifactGenerationTrace, ArtifactType } from "../../../domain/types.js";
+import type { ArtifactCandidate, ArtifactGenerationContext, ArtifactGenerationTrace, ArtifactType, GeneratedArtifactCandidates } from "../../../domain/types.js";
 import { artifactGenerationContextService } from "./ArtifactGenerationContextService.js";
 import type { ArtifactGenerationPersistence } from "./ArtifactGenerationPersistenceService.js";
 import { artifactGenerationPersistence } from "./ArtifactGenerationPersistenceService.js";
@@ -8,13 +8,20 @@ import { artifactGenerationService } from "./ArtifactGenerationService.js";
 import { ApplicationError, ConflictError } from "../../common/errors.js";
 import { writeLog, type StructuredLogFields, type LogSeverity } from "../../common/logger.js";
 import { GeminiError } from "../llm/GeminiClient.js";
+import { isTransientGenerationFailure } from "./generationFailure.js";
+import { CandidateValidationError } from "./CandidateValidator.js";
+import { readGenerationRetryLimits } from "../../../config/environment.js";
 
 type WorkflowLogger = (severity: LogSeverity, event: string, fields?: StructuredLogFields) => void;
 
 export type ArtifactGenerationOutcome = { type: ArtifactType; candidates: ArtifactCandidate[] };
 
 export class ArtifactTypesGenerationFailedError extends Error {
-    constructor(readonly failedTypes: ArtifactType[]) {
+    constructor(
+        readonly failedTypes: ArtifactType[],
+        /** True when repeating the run could still complete the request: no type has failed for good. */
+        readonly transient: boolean,
+    ) {
         super("Candidate generation failed for one or more requested artifact types");
         this.name = "ArtifactTypesGenerationFailedError";
     }
@@ -26,6 +33,7 @@ export class ArtifactGenerationWorkflowService {
         private readonly generationService: Pick<ArtifactGenerationService, "generateType"> = artifactGenerationService,
         private readonly persistence: ArtifactGenerationPersistence = artifactGenerationPersistence,
         private readonly logger: WorkflowLogger = writeLog,
+        private readonly freshAttempts: number = readGenerationRetryLimits().freshAttempts,
     ) {}
 
     markFailed(artifactRequestId: string): Promise<void> {
@@ -68,6 +76,7 @@ export class ArtifactGenerationWorkflowService {
         }
         const outcomes: ArtifactGenerationOutcome[] = [];
         const failedTypes: ArtifactType[] = [];
+        let canRecover = true;
 
         for (const type of context.requestedArtifactTypes) {
             let stage = "candidate_lookup";
@@ -80,17 +89,20 @@ export class ArtifactGenerationWorkflowService {
                 }
 
                 stage = "generation_and_evaluation";
-                const generated = await this.generationService.generateType(context, type, trace);
+                const generated = await this.generateWithFreshAttempts(context, type, trace);
                 stage = "candidate_persistence";
                 const candidates = await this.persistence.persistCandidatesIfAbsent(artifactRequestId, generated);
                 outcomes.push({ type, candidates });
                 this.logger("info", "artifact_generation.type_completed", { ...trace, type, candidateCount: candidates.length });
             } catch (error) {
                 failedTypes.push(type);
+                const transient = isTransientGenerationFailure(error, retryAttempt);
+                canRecover &&= transient;
                 this.logger("error", "artifact_generation.type_failed", {
                     ...trace,
                     type,
                     stage,
+                    transient,
                     errorName: error instanceof Error ? error.name : "UnknownError",
                     ...(error instanceof ApplicationError ? { errorCode: error.code } : {}),
                     provider: error instanceof GeminiError ? "gemini" : undefined,
@@ -100,7 +112,7 @@ export class ArtifactGenerationWorkflowService {
             }
         }
 
-        if (failedTypes.length > 0) throw new ArtifactTypesGenerationFailedError(failedTypes);
+        if (failedTypes.length > 0) throw new ArtifactTypesGenerationFailedError(failedTypes, canRecover);
         try {
             await this.persistence.markCompleted(artifactRequestId);
         } catch (error) {
@@ -109,6 +121,35 @@ export class ArtifactGenerationWorkflowService {
         }
         this.logger("info", "artifact_generation.completed", trace);
         return outcomes;
+    }
+
+    // Once a type's drafts are rejected, only its fresh attempts remain. If one hits a provider error the rejection
+    // still stands, so a later run can't grant more.
+    private async generateWithFreshAttempts(
+        context: ArtifactGenerationContext,
+        type: ArtifactType,
+        trace: ArtifactGenerationTrace,
+    ): Promise<GeneratedArtifactCandidates> {
+        let rejection: CandidateValidationError | undefined;
+        for (let freshAttempt = 0; freshAttempt <= this.freshAttempts; freshAttempt++) {
+            try {
+                return await this.generationService.generateType(context, type, trace);
+            } catch (error) {
+                if (error instanceof CandidateValidationError) {
+                    rejection = error;
+                } else if (!rejection) {
+                    throw error;
+                }
+                this.logger("warn", "artifact_generation.attempt_failed", {
+                    ...trace,
+                    type,
+                    freshAttempt,
+                    errorName: error instanceof Error ? error.name : "UnknownError",
+                    ...(error instanceof GeminiError ? { diagnosticCode: error.diagnosticCode, providerStatus: error.providerStatus } : {}),
+                });
+            }
+        }
+        throw rejection;
     }
 
     private logWorkflowFailure(

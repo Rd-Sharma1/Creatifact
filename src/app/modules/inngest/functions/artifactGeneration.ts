@@ -1,8 +1,9 @@
-import type { GetStepTools } from "inngest";
-import { artifactGenerationWorkflowService } from "../../artifact-generation/ArtifactGenerationWorkflowService.js";
+import { NonRetriableError, type GetStepTools } from "inngest";
+import { readGenerationRetryLimits } from "../../../../config/environment.js";
+import { ArtifactTypesGenerationFailedError, artifactGenerationWorkflowService } from "../../artifact-generation/ArtifactGenerationWorkflowService.js";
+import { isTransientGenerationFailure } from "../../artifact-generation/generationFailure.js";
 import {
     artifactGenerationRetryService,
-    MAX_GENERATION_RETRY_ATTEMPTS,
     type ArtifactGenerationRetryStore,
 } from "../../artifact-request/ArtifactGenerationRetryService.js";
 import { inngest } from "../client.js";
@@ -10,7 +11,9 @@ import { writeLog } from "../../../common/logger.js";
 import { parseOrThrow } from "../../../common/validation.js";
 import { artifactGenerationCancelledEventSchema, artifactGenerationRequestedEventSchema } from "../eventSchemas.js";
 
-// Backoff before re-firing retry attempt 1, 2 and 3.
+const retryLimits = readGenerationRetryLimits();
+
+// Backoff before each requeue; requeues beyond the list reuse the last wait.
 export const GENERATION_RETRY_BACKOFF = ["1m", "5m", "15m"] as const;
 
 type FailureSteps = Pick<GetStepTools<typeof inngest>, "run" | "sleep" | "sendEvent">;
@@ -18,14 +21,31 @@ type FailureSteps = Pick<GetStepTools<typeof inngest>, "run" | "sleep" | "sendEv
 export type ArtifactGenerationFailureDeps = {
     markFailed: (artifactRequestId: string) => Promise<void>;
     retry: ArtifactGenerationRetryStore;
+    maxRequeues: number;
 };
+
+/** Stops Inngest from retrying a step whose failure would only repeat. */
+export function toGenerationStepError(error: unknown, attempt: number): unknown {
+    const transient = error instanceof ArtifactTypesGenerationFailedError
+        ? error.transient
+        : isTransientGenerationFailure(error, attempt);
+    if (transient) return error;
+    return new NonRetriableError(error instanceof Error ? error.message : "Artifact generation failed permanently");
+}
+
+/** Inngest rebuilds the error for onFailure, so its name is what survives, not its class. */
+export function isPermanentGenerationFailure(error: Pick<Error, "name">): boolean {
+    return error.name === "NonRetriableError";
+}
 
 export async function handleArtifactGenerationFailure(
     artifactRequestId: string,
+    permanent: boolean,
     step: FailureSteps,
     deps: ArtifactGenerationFailureDeps = {
         markFailed: id => artifactGenerationWorkflowService.markFailed(id),
         retry: artifactGenerationRetryService,
+        maxRequeues: retryLimits.maxRequeues,
     },
 ): Promise<{ outcome: "retried"; attempt: number } | { outcome: "exhausted" } | { outcome: "skipped" }> {
     await step.run("mark-artifact-request-failed", async () => {
@@ -36,9 +56,9 @@ export async function handleArtifactGenerationFailure(
     // Not FAILED (e.g. a stale failure for a request that has since completed) or already exhausted.
     if (attempts === null) return { outcome: "skipped" };
 
-    if (attempts >= MAX_GENERATION_RETRY_ATTEMPTS) {
+    if (permanent || attempts >= deps.maxRequeues) {
         await step.run("mark-generation-retries-exhausted", () => deps.retry.markExhausted([artifactRequestId]));
-        writeLog("warn", "artifact_generation_retry.exhausted", { artifactRequestId, attempts });
+        writeLog("warn", "artifact_generation_retry.exhausted", { artifactRequestId, attempts, permanent });
         return { outcome: "exhausted" };
     }
 
@@ -64,16 +84,21 @@ export const artifactGeneration = inngest.createFunction(
         name: "Generate artifacts for ArtifactRequest",
         triggers: [{ event: "artifact/generation.requested" }],
         concurrency: { limit: 1, key: "event.data.artifactRequestId" },
-        onFailure: async ({ event, step }) => {
+        retries: retryLimits.stepRetries,
+        onFailure: async ({ error, event, step }) => {
             const { artifactRequestId } = parseOrThrow(artifactGenerationRequestedEventSchema, event.data.event.data);
-            return handleArtifactGenerationFailure(artifactRequestId, step);
+            return handleArtifactGenerationFailure(artifactRequestId, isPermanentGenerationFailure(error), step);
         },
     },
     async ({ event, step, runId, attempt }) => {
         const { artifactRequestId, correlationId } = parseOrThrow(artifactGenerationRequestedEventSchema, event.data);
-        return step.run("generate-and-persist-artifacts", async () =>
-            artifactGenerationWorkflowService.run(artifactRequestId, correlationId, runId, attempt),
-        );
+        return step.run("generate-and-persist-artifacts", async () => {
+            try {
+                return await artifactGenerationWorkflowService.run(artifactRequestId, correlationId, runId, attempt);
+            } catch (error) {
+                throw toGenerationStepError(error, attempt);
+            }
+        });
     },
 );
 

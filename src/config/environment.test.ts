@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ConfigurationError } from "../app/common/errors.js";
-import { readEnvironment } from "./environment.js";
+import { readEnvironment, readGenerationRetryLimits } from "./environment.js";
 
 describe("environment configuration", () => {
     it("parses a valid port and ignores empty optional deployment secrets", () => {
@@ -27,5 +27,14 @@ describe("environment configuration", () => {
             assert.ok(!JSON.stringify(error.details).includes("example.test"));
             return true;
         });
+    });
+
+    it("defaults generation retries to six runs per request and rejects out-of-range values", () => {
+        assert.deepEqual(readGenerationRetryLimits({}), { stepRetries: 1, maxRequeues: 2, freshAttempts: 1 });
+        assert.deepEqual(readGenerationRetryLimits({ GENERATION_STEP_RETRIES: "", GENERATION_MAX_REQUEUES: "0", GENERATION_FRESH_ATTEMPTS: "0" }), { stepRetries: 1, maxRequeues: 0, freshAttempts: 0 });
+        for (const value of ["-1", "6", "1.5", "many"]) {
+            assert.throws(() => readGenerationRetryLimits({ GENERATION_STEP_RETRIES: value }), ConfigurationError, value);
+            assert.throws(() => readEnvironment({ GENERATION_MAX_REQUEUES: value }), ConfigurationError, value);
+        }
     });
 });

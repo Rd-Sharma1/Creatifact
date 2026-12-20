@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { zonedDayBounds } from "../../app/common/timeZone.js";
 import { listArtifactRequestHistory, decodeHistoryCursor } from "../../app/modules/artifact-request/ArtifactRequestHistoryService.js";
+import { getArtifactRequestDetails } from "../../app/modules/artifact-request/ArtifactCandidateService.js";
 import { allChangeSetsBelongTo } from "../../app/modules/artifact-request/service.js";
 import { RepositoryActivityReader } from "../../app/modules/repository/activity/RepositoryActivityReader.js";
 import { buildRepositoryActivity } from "../../app/modules/repository/activity/RepositoryActivityService.js";
@@ -181,6 +182,25 @@ describe("Desk activity endpoints (PostgreSQL)", () => {
         assert.equal(first?.status, "COMPLETED");
         assert.deepEqual(first?.scope, { type: "LATEST" });
         assert.deepEqual({ approved: second?.approvedTypes, headline: second?.headline }, { approved: [], headline: null });
+    });
+
+    it("reports willRetry only while a failed request is still waiting for another try", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const userId = await fixture.createUser();
+        const repositoryId = await fixture.createRepository();
+        await fixture.grantRepository(userId, repositoryId);
+        const waiting = await fixture.createRequest(repositoryId, "FAILED");
+        const exhausted = await fixture.createRequest(repositoryId, "FAILED");
+        await database.update(artifactRequestTable).set({ updatedAt: new Date() }).where(eq(artifactRequestTable.id, waiting));
+        await database.update(artifactRequestTable).set({ updatedAt: new Date(), generationRetryExhaustedAt: new Date() })
+            .where(eq(artifactRequestTable.id, exhausted));
+
+        const { items } = await listArtifactRequestHistory(userId, { limit: 20, cursor: null }, database);
+        for (const [id, expected] of [[waiting, true], [exhausted, false]] as const) {
+            assert.equal(items.find(item => item.id === id)?.willRetry, expected);
+            assert.equal((await getArtifactRequestDetails(id, database))?.willRetry, expected);
+        }
     });
 
     it("accepts selected ChangeSets only when every id belongs to the repository", async t => {

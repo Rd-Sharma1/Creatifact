@@ -9,6 +9,7 @@ import {
     artifactTable,
 } from "../../../db/schema.js";
 import { artifactGenerationContextService } from "../artifact-generation/ArtifactGenerationContextService.js";
+import { willRetryGeneration } from "./ArtifactGenerationRetryService.js";
 import { CandidateValidationError, candidateValidator } from "../artifact-generation/CandidateValidator.js";
 
 export type CandidateActionResult =
@@ -17,21 +18,22 @@ export type CandidateActionResult =
     | { kind: "updated"; candidateId: string }
     | { kind: "selected"; artifact: typeof artifactTable.$inferSelect };
 
-export async function getArtifactRequestDetails(artifactRequestId: string) {
-    const [request] = await db.select().from(artifactRequestTable).where(eq(artifactRequestTable.id, artifactRequestId));
+export async function getArtifactRequestDetails(artifactRequestId: string, database: typeof db = db) {
+    const [request] = await database.select().from(artifactRequestTable).where(eq(artifactRequestTable.id, artifactRequestId));
     if (!request) return undefined;
 
     const [types, changeSets, candidates, artifacts] = await Promise.all([
-        db.select({ type: artifactRequestTypeTable.type }).from(artifactRequestTypeTable)
+        database.select({ type: artifactRequestTypeTable.type }).from(artifactRequestTypeTable)
             .where(eq(artifactRequestTypeTable.artifactRequestId, artifactRequestId)),
-        db.select({ changeSetId: artifactRequestChangeSetTable.changeSetId, role: artifactRequestChangeSetTable.role })
+        database.select({ changeSetId: artifactRequestChangeSetTable.changeSetId, role: artifactRequestChangeSetTable.role })
             .from(artifactRequestChangeSetTable).where(eq(artifactRequestChangeSetTable.artifactRequestId, artifactRequestId)),
-        db.select().from(artifactCandidateTable).where(eq(artifactCandidateTable.artifactRequestId, artifactRequestId))
+        database.select().from(artifactCandidateTable).where(eq(artifactCandidateTable.artifactRequestId, artifactRequestId))
             .orderBy(artifactCandidateTable.type, artifactCandidateTable.ordinal),
-        db.select().from(artifactTable).where(eq(artifactTable.artifactRequestId, artifactRequestId)),
+        database.select().from(artifactTable).where(eq(artifactTable.artifactRequestId, artifactRequestId)),
     ]);
     return {
         ...request,
+        willRetry: willRetryGeneration(request),
         artifactTypes: types.map(item => item.type),
         changeSets: changeSets.map(item => ({ id: item.changeSetId, role: item.role })),
         candidates,

@@ -118,9 +118,10 @@ describe("isolated PostgreSQL integration", () => {
         const step = new RecordingSteps();
         const markedFailed: string[] = [];
 
-        const result = await handleArtifactGenerationFailure(requestId, step.tools(), {
+        const result = await handleArtifactGenerationFailure(requestId, false, step.tools(), {
             markFailed: async id => { markedFailed.push(id); },
             retry: new ArtifactGenerationRetryService(database),
+            maxRequeues: 3,
         });
 
         assert.deepEqual(result, { outcome: "retried", attempt: 1 });
@@ -142,9 +143,10 @@ describe("isolated PostgreSQL integration", () => {
         await database.update(artifactRequestTable).set({ generationRetryAttempts: 3 }).where(eq(artifactRequestTable.id, requestId));
         const step = new RecordingSteps();
 
-        const result = await handleArtifactGenerationFailure(requestId, step.tools(), {
+        const result = await handleArtifactGenerationFailure(requestId, false, step.tools(), {
             markFailed: async () => {},
             retry: new ArtifactGenerationRetryService(database),
+            maxRequeues: 3,
         });
 
         assert.deepEqual(result, { outcome: "exhausted" });
@@ -156,6 +158,27 @@ describe("isolated PostgreSQL integration", () => {
         assert.ok(persisted?.generationRetryExhaustedAt);
     });
 
+    it("onFailure marks a permanent failure exhausted without requeueing it", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const repositoryId = await fixture.createRepository();
+        const requestId = await fixture.createRequest(repositoryId, "FAILED");
+        const step = new RecordingSteps();
+
+        const result = await handleArtifactGenerationFailure(requestId, true, step.tools(), {
+            markFailed: async () => {},
+            retry: new ArtifactGenerationRetryService(database),
+            maxRequeues: 3,
+        });
+
+        assert.deepEqual(result, { outcome: "exhausted" });
+        assert.deepEqual(step.events, []);
+        const [persisted] = await database.select().from(artifactRequestTable).where(eq(artifactRequestTable.id, requestId));
+        assert.equal(persisted?.status, "FAILED");
+        assert.equal(persisted?.generationRetryAttempts, 0);
+        assert.ok(persisted?.generationRetryExhaustedAt);
+    });
+
     it("onFailure leaves a request that is not FAILED untouched", async t => {
         const fixture = new IntegrationFixture(database);
         t.after(() => fixture.cleanup());
@@ -163,9 +186,10 @@ describe("isolated PostgreSQL integration", () => {
         const requestId = await fixture.createRequest(repositoryId, "COMPLETED");
         const step = new RecordingSteps();
 
-        const result = await handleArtifactGenerationFailure(requestId, step.tools(), {
+        const result = await handleArtifactGenerationFailure(requestId, false, step.tools(), {
             markFailed: async () => {},
             retry: new ArtifactGenerationRetryService(database),
+            maxRequeues: 3,
         });
 
         assert.deepEqual(result, { outcome: "skipped" });
@@ -177,7 +201,7 @@ describe("isolated PostgreSQL integration", () => {
     });
 });
 
-type FailureStepTools = Parameters<typeof handleArtifactGenerationFailure>[1];
+type FailureStepTools = Parameters<typeof handleArtifactGenerationFailure>[2];
 
 // Runs step callbacks inline and records sleeps and sent events instead of calling Inngest.
 class RecordingSteps {
