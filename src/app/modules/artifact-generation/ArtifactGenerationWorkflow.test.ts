@@ -11,6 +11,7 @@ import type { ArtifactGenerationPersistence } from "./ArtifactGenerationPersiste
 import { ArtifactTypesGenerationFailedError, ArtifactGenerationWorkflowService } from "./ArtifactGenerationWorkflowService.js";
 import type { StructuredLogFields, LogSeverity } from "../../common/logger.js";
 import { GeminiError } from "../llm/GeminiClient.js";
+import { CandidateValidationError } from "./CandidateValidator.js";
 
 const requestId = "request-id";
 const context: ArtifactGenerationContext = {
@@ -168,6 +169,22 @@ describe("ArtifactGenerationWorkflowService", () => {
         await assert.rejects(workflow.run(requestId), ArtifactTypesGenerationFailedError);
         assert.equal(persistence.candidates.has("X_POST"), true);
         assert.equal(persistence.status, "GENERATING");
+
+        await workflow.run(requestId);
+        assert.equal(calls.get("X_POST"), 1);
+        assert.equal(calls.get("LINKEDIN_POST"), 2);
+        assert.equal(persistence.status, "COMPLETED");
+    });
+
+    it("generates again only for the rejected type, then completes", async () => {
+        const persistence = new MemoryGenerationPersistence();
+        let linkedinAttempts = 0;
+        const { workflow, calls } = makeWorkflow(persistence, async type => {
+            if (type === "LINKEDIN_POST" && linkedinAttempts++ === 0) {
+                throw new CandidateValidationError("NO_VALID_CANDIDATE", "No valid candidate");
+            }
+            return oneCandidate(`${type} candidate`);
+        });
 
         await workflow.run(requestId);
         assert.equal(calls.get("X_POST"), 1);

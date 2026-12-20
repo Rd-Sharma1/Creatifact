@@ -2,8 +2,6 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../../../db/index.js";
 import { artifactRequestTable } from "../../../db/schema.js";
 
-export const MAX_GENERATION_RETRY_ATTEMPTS = 3;
-
 export type RequeuedGenerationRequest = { artifactRequestId: string; attempt: number };
 
 export interface ArtifactGenerationRetryStore {

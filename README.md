@@ -38,7 +38,9 @@ Supported artifact types are `X_POST` and `LINKEDIN_POST`. Supported scopes are 
 
 - **Outbox:** the request and an outbox row are written in one transaction, and the event is sent right away. If that send fails, the `dispatch-artifact-generation-outbox` cron (every 15 minutes) redelivers undelivered rows.
 - **Provider overloads:** Gemini 503 responses are retried in-process after 1s, 2s and 4s, before Inngest's own step retries.
-- **Failed requests:** when a generation run fails permanently, its `onFailure` handler marks the request `FAILED`, waits (1m, then 5m, then 15m), requeues it as `PENDING` and sends a new event. After 3 retries the request is marked exhausted (`generation_retry_exhausted_at`).
+- **Failed requests:** only failures that can clear up on their own (network errors, timeouts, 408, 429, 5xx) are retried. Inngest retries the step `GENERATION_STEP_RETRIES` times (default 1). Then `onFailure` marks the request `FAILED`, waits (1m, then 5m), requeues it as `PENDING` and sends a new event, up to `GENERATION_MAX_REQUEUES` times (default 2). That is at most 6 runs per request.
+- **Rejected drafts:** a platform with no valid draft is generated again in the same run, up to `GENERATION_FRESH_ATTEMPTS` times (default 1, 0 turns it off), and then fails for good.
+- **Permanent failures:** other 4xx responses and configuration errors stop at once. When any platform fails for good, the request stops retrying. Unusable model output gets one more try. Either way the request is marked exhausted (`generation_retry_exhausted_at`) when it stops for good.
 - **Idempotency:** generation is idempotent per `(artifactRequestId, artifactType)`, so a failed type doesn't regenerate types that succeeded.
 
 ## Stack
