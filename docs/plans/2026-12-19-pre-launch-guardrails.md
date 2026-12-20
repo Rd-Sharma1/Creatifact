@@ -1,8 +1,25 @@
 # Plan: pre-launch guardrails (items 1–5)
 
-Status: **proposed**, decisions marked ⚑ need the owner's sign-off before building.
-Written 2026-12-19 against `main` @ `0c71939`. Payments are on hold; this plan only
-makes Creatifact safe to open to strangers.
+Status: **approved by the owner on 2026-12-20**, revised that day for the move from Gemini to
+open models on Cloudflare Workers AI. The choices marked ✔ are approved.
+Written 2026-12-19 against `main` @ `0c71939`. Payments are on hold.
+
+Why the provider changes: Gemini's unpaid tier may use submitted content to improve Google
+products, and its terms require the paid service for apps offered in the EEA, UK or
+Switzerland. The owner does not want to enable billing. Cloudflare states it does not train on
+Workers AI content and gives 10,000 neurons/day free (reset 00:00 UTC).
+
+**Build order**
+
+1. Retry fix (section 1): start now.
+2. Provider swap (section 4): start now. The model name is config; the choice comes from the
+   quality test in the strategy session.
+3. Daily cap (section 2).
+4. Per-user limits (section 3).
+5. Two-call pipeline (section 6): **wait** for the model choice.
+
+Tests use fake LLM clients. Don't make live Cloudflare calls: both sessions share one daily
+allowance, and the quality test needs it.
 
 Ground rules (from AGENTS.md and the 2026-12-16 decisions):
 
@@ -13,13 +30,16 @@ Ground rules (from AGENTS.md and the 2026-12-16 decisions):
   `git diff --check`.
 - Any migration or API-contract change is shown to the owner before it is generated.
 
-| # | Item | Size | Touches | Needs owner |
-| --- | --- | --- | --- | --- |
-| 1 | Stop the retry storm | ½ day | Inngest function, workflow errors, LLM client | ⚑ retry ceiling |
-| 2 | Global daily AI cap + kill switch | ½ day | new `usage` module, request creation, workflow | ⚑ budget number, ⚑ index migration |
-| 3 | Per-user limits | 1 day | migration, `usage` module, request creation, new 429 error | ⚑ migration, ⚑ numbers, ⚑ API contract |
-| 4 | Gemini data privacy | ~30 min ops | AI Studio / Google Cloud billing, env | ⚑ paid key vs split |
-| 5 | Privacy notice + limit copy in UI | ½ day | `frontend/lib/api.ts`, compose page, landing | ⚑ wording |
+| # | Item | Approved choices ✔ |
+| --- | --- | --- |
+| 1 | Stop the retry storm | At most 6 runs per request |
+| 2 | Daily AI cap + off switch | Pause at 90% of the free allowance until 00:00 UTC; index on `ai_runs`; 503 |
+| 3 | Per-user limits | 3/day, 10/month, 1 at a time; `user_id` column; 429 |
+| 4 | Provider swap to Cloudflare | No fallback to free Gemini |
+| 5 | Privacy notice + limit copy in UI | Wording still to be approved |
+| 6 | Two-call pipeline | Waits for the model choice |
+
+Show the owner each generated migration before running it.
 
 ---
 
@@ -53,7 +73,7 @@ Ground rules (from AGENTS.md and the 2026-12-16 decisions):
 2. **Set explicit ceilings from config**:
    - `GENERATION_STEP_RETRIES` (Inngest `retries`), proposed **1**.
    - `GENERATION_MAX_REQUEUES` (replaces `MAX_GENERATION_RETRY_ATTEMPTS`), proposed **2**.
-   - That's ⚑ at most (1+1) × (1+2) = **6 runs** per request, down from ~20.
+   - That's ✔ at most (1+1) × (1+2) = **6 runs** per request, down from ~20.
 3. **429 handling**: the client must not retry 429 in-process. It throws
    `UpstreamProviderError(status 429)`, which counts as transient, so only the requeue backoff
    (minutes) retries it. Keep the in-process 503 retries, since they're cheap and short.
@@ -90,11 +110,14 @@ abuse, regardless of per-user limits.
 1. New module `src/app/modules/usage/`:
    - `usageConfig.ts`: parses env with Zod:
      - `AI_GENERATION_ENABLED` (default `true`)
-     - `AI_DAILY_BUDGET_INR` ⚑ (proposed **₹150/day** ≈ 50 requests on today's pipeline)
-     - `AI_MODEL_PRICES`: JSON map of `model → { inputPerMillionInr, outputPerMillionInr }`.
-       Prices live here, not in the client, so a new provider or model is a config change.
-   - `AiSpendRepository.spentTodayInr(now)`: sums `ai_runs` tokens × price since UTC midnight.
-     An unknown model is priced at the most expensive configured model, so it is never free.
+     - `AI_DAILY_UNIT_BUDGET` ✔ (default **9000**, 90% of Cloudflare's 10,000 neurons)
+     - `AI_MODEL_UNIT_COSTS`: JSON map of `model → { inputPerMillion, outputPerMillion }`, in
+       the provider's billing unit. Neurons per million tokens, input / output:
+       `@cf/google/gemma-4-26b-a4b-it` 9,091 / 27,273; `@cf/openai/gpt-oss-120b`
+       31,818 / 68,182. A new provider or model is a config change.
+   - `AiUsageRepository.unitsUsedToday(now)`: sums `ai_runs` tokens × unit cost since 00:00 UTC.
+     An unknown model is charged at the most expensive configured rate, so it is never free.
+     Output tokens must include reasoning tokens.
    - `GlobalAiBudget.check(now)` returns `ok`, or `{ paused: true, reason: "DISABLED" | "BUDGET", resumesAt }`.
 2. **Where it's checked**:
    - At the top of `createArtifactRequest`, **before** the intent resolver call. If paused,
@@ -102,7 +125,7 @@ abuse, regardless of per-user limits.
      details `{ resumesAt }`).
    - At the start of each workflow run. If paused, fail as *permanent* (item 1), so queued
      retries stop spending too.
-3. ⚑ **Migration**: add an index on `ai_runs (started_at)` so the daily sum stays cheap. It's
+3. ✔ **Migration**: add an index on `ai_runs (started_at)` so the daily sum stays cheap. It's
    a small, additive schema change, but it's still a schema change.
 4. Log `usage.global_budget.paused` once per pause, so you notice.
 
@@ -110,7 +133,7 @@ abuse, regardless of per-user limits.
 
 - `AI_GENERATION_ENABLED=false` stops new requests and in-flight retries with no deploy
   beyond an env change.
-- A unit test with a fake spend repository covers `ok` / `DISABLED` / `BUDGET`.
+- A unit test with a fake usage repository covers `ok` / `DISABLED` / `BUDGET`.
 - An integration test checks that a paused budget rejects before any LLM call is made.
 
 ---
@@ -126,13 +149,13 @@ abuse, regardless of per-user limits.
 
 ### Change
 
-1. ⚑ **Migration**: add `artifact_requests.user_id uuid NULL REFERENCES user(id)` plus an index
+1. ✔ **Migration**: add `artifact_requests.user_id uuid NULL REFERENCES user(id)` plus an index
    on `(user_id, created_at)`. Existing rows stay `NULL` and don't count against anyone.
    New rows always set it. (Making it `NOT NULL` later is a separate decision.)
 2. `src/app/modules/usage/UserUsagePolicy.ts` holds a **pure** policy function
    `evaluate(counts, limits, now)`, with no database access, so it is easy to test.
    Its counts come from `UserUsageRepository`.
-3. ⚑ **Limits from config**:
+3. ✔ **Limits from config**:
 
    | Setting | Proposed |
    | --- | --- |
@@ -144,7 +167,7 @@ abuse, regardless of per-user limits.
 4. **What counts**: one request = one draft, whatever the number of platforms. Requests
    that ended `FAILED` with retries exhausted **don't count**, so a failure doesn't cost the
    user anything. Concurrent = requests in `PENDING` or `GENERATING`.
-5. ⚑ **Windows**: rolling 24 h and rolling 30 days, both easy to compute and explain. The error
+5. **Windows** (suggested default): rolling 24 h and rolling 30 days, both easy to compute and explain. The error
    returns the exact `resetsAt`, so the UI can say when a slot frees up. (The alternative is
    calendar day/month in the user's time zone. It's friendlier but adds time-zone edge cases.)
 6. **Where it's checked**, in two places, because the scope LLM call happens before the
@@ -154,7 +177,7 @@ abuse, regardless of per-user limits.
    - The authoritative check inside the insert transaction, under
      `pg_advisory_xact_lock(hashtext(user_id))`, so two simultaneous POSTs can't both slip
      through.
-7. ⚑ **API contract**: new error 429, `USAGE_LIMIT_REACHED`, details
+7. ✔ **API contract**: new error 429, `USAGE_LIMIT_REACHED`, details
    `{ limit: "DAILY" | "MONTHLY" | "CONCURRENT", resetsAt: string | null }`.
    Optional, for item 5: `GET /api/usage` returning `{ used, limits, resetsAt }` so the UI can
    show what's left. It can wait if item 5 only reacts to the 429.
@@ -171,32 +194,29 @@ abuse, regardless of per-user limits.
 
 ---
 
-## 4. Gemini data privacy
+## 4. Provider swap to Cloudflare Workers AI
 
-Not a code task, but it must be settled before strangers connect **private** repos. On the
-free tier, Google may use submitted content to improve its products. Creatifact sends commit
-messages and diff excerpts.
+### Change
 
-⚑ **Decision.** Recommended option: **A**.
+1. Add a provider-neutral `LlmClient` interface (today's `completeJson` shape) and a neutral
+   provider error. `ArtifactIntentResolver`, `OpenRouterCandidateGenerator`, `CandidateValidator`
+   and `ArtifactGenerationWorkflowService` depend on those instead of `GeminiClient` / `GeminiError`.
+2. Add `CloudflareClient` using the OpenAI-compatible endpoint
+   `https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`
+   with a `CLOUDFLARE_API_TOKEN` bearer token.
+3. Choose with `LLM_PROVIDER` (`gemini` | `cloudflare`) plus `LLM_GENERATION_MODEL` and
+   `LLM_SCOPE_MODEL`. Never fall back automatically from one provider to the other. Those two
+   names are legacy Gemini aliases today, so check that existing environments don't break.
+4. Both models emit reasoning tokens that count against `max_tokens` and the allowance. In a
+   first live check, Gemma spent a 300-token limit on reasoning and returned empty content.
+   Make reasoning configurable; the quality test will supply the settings.
+5. Neither model is on Cloudflare's JSON Mode list, so keep the Zod check on every response.
 
-- **A. One paid key for everything.**
-  - Enable billing on the Google Cloud project behind `GEMINI_API_KEY`.
-  - Set a monthly budget alert, e.g. ₹1,000 with alerts at 50% and 90%.
-  - Confirm in AI Studio that the key is on the paid tier.
-  - Expected cost at beta volume: a few hundred ₹ per month. Item 2's daily cap bounds it
-    regardless.
-  - No code change.
-- **B. Free tier for public repos, paid for private ones.** This needs:
-  - a `repository.private` column (migration) kept in sync from install/webhook events;
-  - two clients routed per request;
-  - a test proving a private repo can never hit the free key.
+### Done when
 
-  More code, and a routing bug leaks private code. Not recommended.
-
-Also confirm, whichever option you pick:
-
-- `ai_runs` and the logs never store prompt or response text. They don't today; keep it that way.
-- The privacy copy in item 5 matches the option chosen.
+- Switching provider is an env change only, and client tests cover success, empty content,
+  invalid JSON, 429 and 5xx.
+- No prompt or response text is stored in `ai_runs` or the logs.
 
 ---
 
@@ -215,18 +235,17 @@ This is the frontend session's work. Per the UI bar, render it and screenshot be
 - Landing page (`frontend/components/landing/`): the same privacy sentence in a visible place
   (FAQ or footer).
 
-### ⚑ Copy (drafts; numbers come from the API, never hard-coded)
+### ⚑ Copy (drafts, awaiting owner approval; numbers come from the API, never hard-coded)
 
 | Situation | Message |
 | --- | --- |
 | Daily limit | "You've used today's 3 drafts. Your next one is free at {time}." |
 | Monthly limit | "You've used this month's 10 free drafts. More on {date}." |
 | One at a time | "One draft at a time. We'll finish this one first." |
-| Global pause | "Drafting is paused for now to keep costs in check. Try again after {time}." |
-| Privacy (option A) | "To write drafts, Creatifact sends commit messages and code changes from the repo you pick to Google Gemini. We never send the whole repository, and we never post for you." |
+| Global pause | "We've reached today's drafting capacity. Try again after {time}." |
+| Privacy | "To write drafts, Creatifact sends commit messages and code changes from the repo you pick to an open AI model hosted by Cloudflare, which doesn't train on them. We never send the whole repository, and we never post for you." |
 
-If option B is chosen, or the free tier is kept, the privacy line must also say:
-"On the free tier, Google may use this data to improve its products."
+Ship the privacy line only once production runs on Cloudflare.
 
 ### Done when
 
@@ -236,12 +255,19 @@ If option B is chosen, or the free tier is kept, the privacy line must also say:
 
 ---
 
+## 6. Two-call pipeline (wait for the model choice)
+
+One call drafts every requested platform and one call reviews all candidates. Save results per
+`(artifactRequestId, artifactType)` and redo only a failed platform with a single-platform
+call, so a success is never regenerated (AGENTS.md).
+
+---
+
 ## Out of scope here (next, in this order)
 
 1. Importing the last ~14 days of history on install. It needs two owner decisions: a
    "work happened at" timestamp, and how imported ChangeSets are grouped.
 2. Measuring activation: share of installs with something to draft on day one, requests
    with no ChangeSets in scope, share of new users who pick a draft.
-3. Cheaper 2-call pipeline. Resolve its conflict with per-type idempotency first.
-4. Invite-only gate (about 25 users a week).
-5. Moving the outbox sweep in-process (already agreed, waiting for go-ahead).
+3. Invite-only gate (about 25 users a week).
+4. Moving the outbox sweep in-process (already agreed, waiting for go-ahead).
