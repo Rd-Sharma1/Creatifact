@@ -8,7 +8,13 @@ const completionResponseSchema = z.object({
         message: z.object({ content: z.string().nullish() }),
         finish_reason: z.string().nullish(),
     })).min(1),
-    usage: z.object({ prompt_tokens: tokenCount, completion_tokens: tokenCount, total_tokens: tokenCount }).optional(),
+    usage: z.object({
+        prompt_tokens: tokenCount,
+        completion_tokens: tokenCount,
+        total_tokens: tokenCount,
+        // Cloudflare's billing unit. Fractional, and not worth failing a good answer over.
+        neurons: z.number().nonnegative().optional().catch(undefined),
+    }).optional(),
 });
 
 export type CloudflareSettings = {
@@ -72,9 +78,10 @@ export class CloudflareClient extends HttpLlmClient {
         const parsed = completionResponseSchema.safeParse(response);
         const choice = parsed.data?.choices[0];
         if (!choice) return null;
+        const usage = parsed.data?.usage;
         return {
             content: choice.message.content ?? null,
-            usage: parsed.data?.usage,
+            usage: usage && { ...usage, units: usage.neurons },
             finishReason: choice.finish_reason ?? undefined,
         };
     }

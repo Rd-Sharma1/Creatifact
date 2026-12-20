@@ -10,6 +10,7 @@ import { writeLog, type StructuredLogFields, type LogSeverity } from "../../comm
 import { LlmProviderError } from "../llm/LlmClient.js";
 import { isTransientGenerationFailure } from "./generationFailure.js";
 import { CandidateValidationError } from "./CandidateValidator.js";
+import { globalAiBudget, type AiBudgetGuard } from "../usage/GlobalAiBudget.js";
 import { readGenerationRetryLimits } from "../../../config/environment.js";
 
 type WorkflowLogger = (severity: LogSeverity, event: string, fields?: StructuredLogFields) => void;
@@ -34,6 +35,7 @@ export class ArtifactGenerationWorkflowService {
         private readonly persistence: ArtifactGenerationPersistence = artifactGenerationPersistence,
         private readonly logger: WorkflowLogger = writeLog,
         private readonly freshAttempts: number = readGenerationRetryLimits().freshAttempts,
+        private readonly budget: AiBudgetGuard = globalAiBudget,
     ) {}
 
     markFailed(artifactRequestId: string): Promise<void> {
@@ -66,6 +68,14 @@ export class ArtifactGenerationWorkflowService {
             ...(retryAttempt !== undefined ? { retryAttempt } : {}),
         };
         this.logger("info", "artifact_generation.started", trace);
+
+        // After markGenerating, because only a GENERATING request can be marked failed.
+        try {
+            await this.budget.assertAvailable();
+        } catch (error) {
+            this.logWorkflowFailure(artifactRequestId, "budget_check", error, trace.correlationId, workflowRunId, retryAttempt);
+            throw error;
+        }
 
         let context: Awaited<ReturnType<ArtifactGenerationContextService["build"]>>;
         try {

@@ -41,6 +41,7 @@ Supported artifact types are `X_POST` and `LINKEDIN_POST`. Supported scopes are 
 - **Failed requests:** only failures that can clear up on their own (network errors, timeouts, 408, 429, 5xx) are retried. Inngest retries the step `GENERATION_STEP_RETRIES` times (default 1). Then `onFailure` marks the request `FAILED`, waits (1m, then 5m), requeues it as `PENDING` and sends a new event, up to `GENERATION_MAX_REQUEUES` times (default 2). That is at most 6 runs per request.
 - **Rejected drafts:** a platform with no valid draft is generated again in the same run, up to `GENERATION_FRESH_ATTEMPTS` times (default 1, 0 turns it off), and then fails for good.
 - **Permanent failures:** other 4xx responses and configuration errors stop at once. When any platform fails for good, the request stops retrying. Unusable model output gets one more try. Either way the request is marked exhausted (`generation_retry_exhausted_at`) when it stops for good.
+- **Daily AI limit:** new requests and generation runs stop with `GENERATION_PAUSED` (503) once the app has used `AI_DAILY_UNIT_BUDGET` units since 00:00 UTC (default 9,000 Cloudflare neurons), or while `AI_GENERATION_ENABLED=false`. Paused runs fail for good instead of retrying.
 - **Idempotency:** generation is idempotent per `(artifactRequestId, artifactType)`, so a failed type doesn't regenerate types that succeeded.
 
 ## Stack
@@ -83,6 +84,8 @@ cd frontend && npm ci && npm run dev   # frontend on :3000
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Workers AI credentials, required for `cloudflare` |
 | `LLM_GENERATION_MODEL`, `LLM_SCOPE_MODEL` | Workers AI model IDs, required for `cloudflare` (tested: `@cf/google/gemma-4-26b-a4b-it`) |
 | `CLOUDFLARE_REASONING_TOKENS` | Extra output tokens for reasoning. `0` (default) turns reasoning off. |
+| `AI_GENERATION_ENABLED`, `AI_DAILY_UNIT_BUDGET` | Off switch and app-wide daily AI limit |
+| `AI_MODEL_UNIT_COSTS` | JSON of units per million tokens, for calls whose provider reports no units. Unlisted models cost the highest rate. |
 | `GEMINI_API_KEY` | Gemini API key, required for `gemini` |
 | `GEMINI_GENERATION_MODEL`, `GEMINI_SCOPE_MODEL` | Model IDs for generation and scope interpretation |
 
@@ -146,7 +149,7 @@ The GitHub OAuth callback needs HTTPS, and the session cookie is `SameSite=Lax`.
 | `GET` | `/api/artifact-requests?limit&cursor` | The user's requests newest first, with approved types, headline and `willRetry` (cursor pagination) |
 | `POST` | `/api/artifact-requests` | Create a request and queue generation. `scope` is optional; omit it to have the server interpret the instructions. `scope: { type: "CHANGE_SETS", changeSetIds }` picks moments directly; optional `timeZone` resolves day-based scopes in the user's zone. |
 | `GET` | `/api/artifact-requests/:id` | Status, `willRetry`, resolved context, candidates and final Artifacts |
-| `PATCH` | `/api/artifact-requests/:id/candidates/:candidateId` | Edit a candidate |
+| `PATCH` | `/api/artifact-requests/:id/candidates/:candidateId` | Edit a candidate. Checks length, secrets and evidence quotes; makes no AI call. |
 | `POST` | `/api/artifact-requests/:id/candidates/:candidateId/select` | Select a candidate and create its Artifact |
 | `POST` | `/api/artifact-requests/:id/candidates/:candidateId/discard` | Discard a candidate |
 | `POST` | `/api/webhook/github` | GitHub webhooks (signature verified) |

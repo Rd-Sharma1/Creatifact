@@ -14,6 +14,7 @@ import { inngest } from "../inngest/client.js";
 import { artifactGenerationRequestedEventSchema } from "../inngest/eventSchemas.js";
 import { artifactGenerationOutboxService } from "./ArtifactGenerationOutboxService.js";
 import { activityMapRepository, type ActivityMapReader } from "./activity/ActivityMapRepository.js";
+import { globalAiBudget, type AiBudgetGuard } from "../usage/GlobalAiBudget.js";
 import { artifactIntentResolver, type ArtifactIntentInterpreter } from "./intent/ArtifactIntentResolver.js";
 import { workHistoryRetriever, type WorkHistoryRetrieverContract } from "./retrieval/WorkHistoryRetriever.js";
 import type { ArtifactRequestCreateInput } from "./schema.js";
@@ -50,8 +51,12 @@ export async function createArtifactRequest(
         intentResolver?: ArtifactIntentInterpreter;
         historyRetriever?: WorkHistoryRetrieverContract;
         correlationId?: string;
+        budget?: AiBudgetGuard;
     } = {},
 ): Promise<CreateArtifactRequestResult> {
+    // First, because interpreting the request is already an LLM call.
+    await (dependencies.budget ?? globalAiBudget).assertAvailable();
+
     const [existingRepository] = await db
         .select({ id: repository.id })
         .from(repository)

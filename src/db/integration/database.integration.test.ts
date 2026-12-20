@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { authenticateSession, createSession } from "../../app/modules/auth/githubAuth.js";
 import { userHasRepositoryAccess } from "../../app/modules/auth/repositoryAuthorization.js";
 import { persistChangeSet } from "../../app/modules/changeset/persist.js";
@@ -9,7 +9,8 @@ import { selectArtifactCandidate } from "../../app/modules/artifact-request/Arti
 import { ArtifactGenerationOutboxService } from "../../app/modules/artifact-request/ArtifactGenerationOutboxService.js";
 import { ArtifactGenerationRetryService } from "../../app/modules/artifact-request/ArtifactGenerationRetryService.js";
 import { handleArtifactGenerationFailure } from "../../app/modules/inngest/functions/artifactGeneration.js";
-import { artifactGenerationOutboxTable, artifactRequestTable, artifactTable, authSessionTable } from "../schema.js";
+import { AiUsageRepository } from "../../app/modules/usage/AiUsageRepository.js";
+import { aiRunTable, artifactGenerationOutboxTable, artifactRequestTable, artifactTable, authSessionTable } from "../schema.js";
 import { createTestDatabase } from "../testDatabase.js";
 import { IntegrationFixture } from "./fixtures.js";
 
@@ -156,6 +157,28 @@ describe("isolated PostgreSQL integration", () => {
         assert.equal(persisted?.status, "FAILED");
         assert.equal(persisted?.generationRetryAttempts, 3);
         assert.ok(persisted?.generationRetryExhaustedAt);
+    });
+
+    it("sums today's AI usage from reported units, and from tokens where none were reported", async t => {
+        // A day no other test writes to.
+        const day = new Date("2001-02-03T00:00:00Z");
+        const run = (startedAt: string, values: Partial<typeof aiRunTable.$inferInsert>) => ({
+            operation: "generation", promptVersion: "test", durationMs: 1, outcome: "SUCCEEDED", startedAt: new Date(startedAt), ...values,
+        });
+        const inserted = await database.insert(aiRunTable).values([
+            run("2001-02-03T00:00:00Z", { model: "known", usageUnits: 0.409, inputTokens: 1_000_000 }),
+            run("2001-02-03T12:00:00Z", { model: "known", inputTokens: 1_000_000, outputTokens: 1_000_000 }),
+            run("2001-02-03T23:59:59Z", { model: "unknown", outputTokens: 1_000_000 }),
+            run("2001-02-03T23:59:59Z", { model: null, outcome: "REJECTED" }),
+            run("2001-02-02T23:59:59Z", { model: "known", usageUnits: 500 }),
+        ]).returning({ id: aiRunTable.id });
+        t.after(() => database.delete(aiRunTable).where(inArray(aiRunTable.id, inserted.map(row => row.id))));
+        // The query has no upper bound, so measure against what later rows already add.
+        const costs = { known: { inputPerMillion: 10, outputPerMillion: 20 }, dear: { inputPerMillion: 30, outputPerMillion: 60 } };
+        const usage = new AiUsageRepository(costs, database);
+        const nextDay = await usage.unitsUsedToday(new Date(day.getTime() + 24 * 60 * 60_000));
+        const total = await usage.unitsUsedToday(new Date("2001-02-03T18:00:00Z"));
+        assert.ok(Math.abs(total - nextDay - 90.409) < 1e-6, String(total - nextDay));
     });
 
     it("onFailure marks a permanent failure exhausted without requeueing it", async t => {

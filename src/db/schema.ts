@@ -216,9 +216,14 @@ export const aiRunTable = pgTable(
         outputTokens: integer("output_tokens"),
         totalTokens: integer("total_tokens"),
         cost: doublePrecision("cost"),
+        // The provider's own billing unit (Cloudflare neurons), when it reports one.
+        usageUnits: doublePrecision("usage_units"),
         createdAt: timestamp("created_at").defaultNow().notNull(),
     },
-    table => [index("ai_runs_artifact_request_created_at_idx").on(table.artifactRequestId, table.createdAt)],
+    table => [
+        index("ai_runs_artifact_request_created_at_idx").on(table.artifactRequestId, table.createdAt),
+        index("ai_runs_started_at_idx").on(table.startedAt),
+    ],
 );
 
 export const artifactTable = pgTable(

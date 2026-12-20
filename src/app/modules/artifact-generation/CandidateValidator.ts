@@ -41,13 +41,12 @@ export function locateQuote(source: string, quote: string): string | null {
 export class CandidateValidator {
     constructor(private readonly client: LlmClient = llmClient) {}
 
-    async validate(input: {
+    /** The checks that need no AI call: length, secrets, internal IDs and exact evidence quotes. */
+    checkRules(input: {
         type: ArtifactType;
-        instructions: string | null;
         candidate: GenerationCandidateInput;
         evidence: ArtifactEvidenceItem[];
-        trace?: ArtifactGenerationTrace;
-    }): Promise<ArtifactCandidateEvidence[]> {
+    }): ArtifactCandidateEvidence[] {
         const limit = input.type === "X_POST" ? 280 : 3000;
         if (Array.from(input.candidate.content).length > limit) {
             throw new CandidateValidationError("PLATFORM_LENGTH", `${input.type} candidate exceeds ${limit} characters`);
@@ -69,10 +68,6 @@ export class CandidateValidator {
         }
 
         const evidence = sanitizeEvidenceForModel(input.evidence);
-        const sanitizedInstructions = input.instructions === null ? null : sanitizeModelText(input.instructions);
-        const instructions = sanitizedInstructions?.unsafe
-            ? "[Instructions omitted because sensitive key material could not be safely delimited]"
-            : sanitizedInstructions?.text ?? null;
         const allowedEvidence = new Map(evidence.map(item => [item.changeSetId, item.text]));
         const references: ArtifactCandidateEvidence[] = [];
         for (const claim of input.candidate.claims) {
@@ -88,7 +83,23 @@ export class CandidateValidator {
                 references.push({ claim: claim.claim, ...reference, quote });
             }
         }
+        return references;
+    }
 
+    /** The rule checks, then an AI review of the draft against its evidence. */
+    async validate(input: {
+        type: ArtifactType;
+        instructions: string | null;
+        candidate: GenerationCandidateInput;
+        evidence: ArtifactEvidenceItem[];
+        trace?: ArtifactGenerationTrace;
+    }): Promise<ArtifactCandidateEvidence[]> {
+        const references = this.checkRules(input);
+        const evidence = sanitizeEvidenceForModel(input.evidence);
+        const sanitizedInstructions = input.instructions === null ? null : sanitizeModelText(input.instructions);
+        const instructions = sanitizedInstructions?.unsafe
+            ? "[Instructions omitted because sensitive key material could not be safely delimited]"
+            : sanitizedInstructions?.text ?? null;
         const evaluation = await this.client.completeJson({
             task: "generation",
             system: [

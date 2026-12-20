@@ -50,6 +50,7 @@ describe("CloudflareClient", () => {
         assert.equal(records.length, 1);
         assert.equal(records[0]?.outcome, "SUCCEEDED");
         assert.deepEqual([records[0]?.inputTokens, records[0]?.outputTokens, records[0]?.totalTokens], [12, 8, 20]);
+        assert.equal(records[0]?.usageUnits, 0.3);
         assert.doesNotMatch(JSON.stringify(records), /private|secret-token/);
     });
 

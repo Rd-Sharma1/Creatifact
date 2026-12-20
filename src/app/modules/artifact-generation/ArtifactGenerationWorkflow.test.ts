@@ -105,6 +105,8 @@ function makeWorkflow(
         },
         persistence,
         logger,
+        1,
+        { assertAvailable: async () => {} },
     );
     return { workflow, calls };
 }

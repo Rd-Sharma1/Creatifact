@@ -23,6 +23,7 @@ export type AiRunRecord = {
     outputTokens?: number | undefined;
     totalTokens?: number | undefined;
     cost?: number | undefined;
+    usageUnits?: number | undefined;
 };
 
 export interface AiRunRecorder {
@@ -48,6 +49,7 @@ export class AiRunTelemetry implements AiRunRecorder {
             outputTokens: run.outputTokens ?? null,
             totalTokens: run.totalTokens ?? null,
             cost: run.cost ?? null,
+            usageUnits: run.usageUnits ?? null,
         });
     }) {}
 
