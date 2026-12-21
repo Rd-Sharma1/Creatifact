@@ -17,6 +17,7 @@ Workers AI content and gives 10,000 neurons/day free (reset 00:00 UTC).
 3. Daily cap (section 2).
 4. Request expiry and daily cleanup (section 7). Must land before the per-user limits.
 5. Per-user limits (section 3).
+   Then history import (section 8), before the first invites.
 6. Two-call pipeline (section 6): after the invite-only stage starts.
 
 Tests use fake LLM clients. Don't make live Cloudflare calls: both sessions share one daily
@@ -302,6 +303,50 @@ pushes could be lost. The owner sets up an external ping of `/health/live` every
 - A request older than the limit never causes an LLM call, whatever path reaches it.
 - A stuck request stops blocking new drafts after 10 minutes without the cleanup running.
 - A failed send leaves no pending request behind.
+
+---
+
+## 8. History import for new installs ✔ (approved 2026-12-21)
+
+Why: a new user only gets ChangeSets from pushes made after installing, so they land on an
+empty dashboard. The first invited users must have something to draft from on day one.
+
+Approved by the owner: **one ChangeSet per repository per day**, dated by when the work
+happened. Example: nine commits to a repo on Tuesday become one "Tuesday" entry.
+
+### Change
+
+1. **When:** after an installation is synced (install, or repositories added), send one small
+   event per repository (`repository/history.import.requested` with ids only). No AI calls.
+2. **What:** the default branch's last **14 days**, for the user's **5 most recently pushed**
+   repositories (both config). Stop at the moment of install: pushes after it arrive by webhook,
+   so the same work is never stored twice.
+3. **Grouping:** group the default branch's commits by UTC day. Each day becomes the compare
+   `parent of the day's first commit ... day's last commit`, stored through the existing
+   ChangeSet path, so `(repositoryId, basehead)` keeps it idempotent. Re-running an import
+   creates nothing new. Days with no commits create nothing.
+4. ⚑ **Migration: when the work happened.** Add `change_sets.occurred_at`, set to the time
+   of the ChangeSet's newest commit, and backfill existing rows from `created_at`. A derived value
+   would be the owner's usual preference, but scopes filter on this time, which needs an indexed
+   column. For pushes it is set at ingestion. Scope resolution, the activity map and history
+   ordering use `occurred_at` instead of `created_at`, so imported work lands on its real day.
+   Show the owner the migration first.
+5. **Limits:** GitHub compare returns at most 250 commits and 300 files. Keep what fits and
+   rely on the evidence builder's existing caps. Skip a repo whose default branch is empty.
+   A failed import retries a few times, then gives up quietly, and never blocks login.
+6. **UI (frontend session, later):** while the import runs, the dashboard says it is reading
+   recent work instead of showing an empty week.
+
+### Open detail
+
+Days are UTC because the user's time zone isn't known at install. Work late in the evening
+in India can land on the next UTC day. Worth revisiting once the frontend can send a time zone.
+
+### Done when
+
+- Installing on a repo with commits in the last 14 days shows them as day entries without a push.
+- Installing twice, or a push straight after install, creates no duplicate work.
+- "Yesterday" and "last week" find imported work by when it happened.
 
 ---
 
