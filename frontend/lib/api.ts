@@ -17,6 +17,8 @@ export type AuthorizedRepository = {
 export type RepositoryList = { repositories: AuthorizedRepository[] };
 export type ArtifactType = "X_POST" | "LINKEDIN_POST";
 export type ArtifactRequestStatus = "PENDING" | "GENERATING" | "COMPLETED" | "FAILED";
+/** Why a request stopped for good; null unless it FAILED. Missing from an API older than this page. */
+export type FailureReason = "AI_UNAVAILABLE" | "DRAFTS_REJECTED" | "INTERNAL";
 export type CandidateStatus = "READY" | "SELECTED" | "DISCARDED";
 export type ChangeSetRole = "TARGET" | "SUPPORTING";
 export type ArtifactRequestScope =
@@ -105,6 +107,7 @@ export type ArtifactRequestDetail = {
     status: ArtifactRequestStatus;
     /** True only while a failed request waits for another automatic try. Missing from an API older than this page. */
     willRetry?: boolean;
+    failureReason?: FailureReason | null;
     createdAt: string;
     updatedAt: string;
     artifactTypes: ArtifactType[];
@@ -130,6 +133,8 @@ export class ApiClientError extends Error {
         readonly status: number,
         readonly code: string,
         readonly requestId: string | null,
+        /** The error's details, as the API sent them (e.g. `resumesAt` with GENERATION_PAUSED). */
+        readonly details: Record<string, unknown> = {},
     ) {
         super(message);
         this.name = "ApiClientError";
@@ -211,7 +216,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     if (!response.ok) {
         if (response.status === 401) throw new AuthenticationRequiredError();
         if (isApiErrorEnvelope(body)) {
-            throw new ApiClientError(body.error.message, response.status, body.error.code, body.requestId);
+            throw new ApiClientError(body.error.message, response.status, body.error.code, body.requestId, body.error.details ?? {});
         }
         throw new ApiClientError("The API could not complete the request.", response.status, "UNEXPECTED_ERROR", null);
     }

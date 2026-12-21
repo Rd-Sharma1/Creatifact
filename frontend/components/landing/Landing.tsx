@@ -16,6 +16,7 @@ import { Bar, Window } from "@/components/stageshow/window";
 import { Swap } from "@/components/stageshow/motion/Swap";
 import { useReducedMotion } from "@/components/stageshow/reduced-motion";
 import { ConnectLabel, DiffView, Enter, Footer, Ico, MarginNotes, Nav, PostText, Stamp, Sup, notes, post, postLength, signInHref } from "./parts";
+import { PRIVACY_LINE } from "@/lib/presentation";
 import "./landing.css";
 
 type View = "calendar" | "drafting" | "proof";
@@ -232,6 +233,7 @@ export function Landing({ authStarting, onSignIn }: { authStarting: boolean; onS
                 <div className="lp-actions dm-final-actions">
                     <a href={signInHref()} className="dk-btn dk-btn-primary dk-btn-lg m-press" onClick={onSignIn}><Ico icon={GithubIcon} /><ConnectLabel starting={authStarting} /></a>
                 </div>
+                <p className="lp-privacy">{PRIVACY_LINE}</p>
             </Band>
             <Footer />
         </div>

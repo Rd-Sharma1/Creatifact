@@ -5,8 +5,8 @@ import type { ActivityMoment, ActivitySummary, ArtifactCandidate, ArtifactReques
 import { addDays, browserTimeZone, localDate, mondayOf } from "@/lib/presentation";
 
 export type Dataset = string;
-export const composeStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["empty", "Empty"], ["huge", "200 pushes"], ["none", "No repos"], ["error", "Error"]] as const;
-export const requestStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["drafting", "Drafting"], ["retrying", "Trying again"], ["partial", "Half failed"], ["failed", "Failed"], ["signed", "Signed"], ["error", "Error"]] as const;
+export const composeStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["empty", "Empty"], ["huge", "200 pushes"], ["none", "No repos"], ["error", "Error"], ["paused", "Paused till"], ["off", "Switched off"], ["queue", "Queue down"]] as const;
+export const requestStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["drafting", "Drafting"], ["retrying", "Trying again"], ["partial", "Half failed"], ["failed", "AI down"], ["rejected", "Rejected"], ["internal", "Our fault"], ["oldapi", "Old API"], ["signed", "Signed"], ["error", "Error"]] as const;
 
 const uuid = (group: number, n: number) => `${String(group).padStart(8, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -25,7 +25,8 @@ const worstNames: Array<[string, string]> = [
 ];
 const worstRepos: AuthorizedRepository[] = [...worstNames, ...Array.from({ length: 42 }, (_, i): [string, string] => ["jo", `experiment-${String(i + 1).padStart(2, "0")}`])]
     .map(([owner, name], i) => ({ id: uuid(2, i), githubRepoId: String(100 + i), owner, name }));
-const isPlain = (data: Dataset) => data === "demo";
+// The pause and queue states start from demo data, so only the message under test is unusual.
+const isPlain = (data: Dataset) => ["demo", "paused", "off", "queue"].includes(data);
 const repos = (data: Dataset) => data === "none" ? [] : isPlain(data) ? demoRepos : data === "one" ? demoRepos.slice(0, 1) : worstRepos;
 const user = (data: Dataset): CurrentUser => ({ id: "u", githubName: isPlain(data) ? "mayachen" : data === "one" ? "j" : "bartholomew-fitzgerald-northwind-indust" });
 
@@ -121,7 +122,11 @@ function request(data: Dataset, id: string): ArtifactRequestDetail {
     const l = candidate(3, "LINKEDIN_POST", 0, "The whole story", linkedIn, x.evidence.slice(0, 2));
     if (data === "drafting") return { ...base, status: "GENERATING" };
     if (data === "retrying") return { ...base, status: "FAILED", willRetry: true };
-    if (data === "failed") return { ...base, status: "FAILED", willRetry: false };
+    if (data === "failed") return { ...base, status: "FAILED", willRetry: false, failureReason: "AI_UNAVAILABLE" };
+    if (data === "rejected") return { ...base, status: "FAILED", willRetry: false, failureReason: "DRAFTS_REJECTED" };
+    if (data === "internal") return { ...base, status: "FAILED", willRetry: false, failureReason: "INTERNAL" };
+    // An API older than #14 sends neither willRetry nor failureReason.
+    if (data === "oldapi") return { ...base, status: "FAILED" };
     if (data === "partial") return { ...base, status: "FAILED", willRetry: true, candidates: [x] };
     if (data === "signed") return { ...base, candidates: [{ ...x, status: "SELECTED" }, l], artifacts: [{ id: uuid(7, 1), artifactRequestId: id, type: "X_POST", content: x.content, createdAt: now }] };
     return { ...base, candidates: [x, x2, l] };
@@ -138,9 +143,15 @@ export function answer(data: Dataset, method: string, url: URL): Response {
     if (method === "GET" && path === "/api/artifact-requests") return json({ items: recent(data), nextCursor: null });
     if (data === "error") return fail(500, "INTERNAL_ERROR", "An unexpected error occurred");
     const activityOf = path.match(/^\/api\/repositories\/([^/]+)\/activity$/);
-    if (activityOf) return json(activity(data === "drafting" || data === "retrying" || data === "partial" || data === "failed" || data === "signed" ? "worst" : data, activityOf[1]!, url.searchParams));
+    if (activityOf) return json(activity(data === "drafting" || data === "retrying" || data === "partial" || data === "failed" || data === "rejected" || data === "internal" || data === "oldapi" || data === "signed" ? "worst" : ["paused", "off", "queue"].includes(data) ? "demo" : data, activityOf[1]!, url.searchParams));
     const requestOf = path.match(/^\/api\/artifact-requests\/([^/]+)$/);
     if (method === "GET" && requestOf) return json(request(data, requestOf[1]!));
+    // Starting a draft while drafting is paused, switched off, or the queue can't be reached.
+    if (method === "POST" && path === "/api/artifact-requests") {
+        if (data === "paused") return json({ error: { code: "GENERATION_PAUSED", message: "Drafting is paused right now. Please try again later.", details: { resumesAt: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1)).toISOString() } }, requestId: null }, 503);
+        if (data === "off") return json({ error: { code: "GENERATION_PAUSED", message: "Drafting is paused right now. Please try again later.", details: { resumesAt: null } }, requestId: null }, 503);
+        if (data === "queue") return fail(502, "UPSTREAM_PROVIDER_ERROR", "An upstream service could not complete the request");
+    }
     // Writes always fail here, which also shows each page's error state.
     return fail(422, "CANDIDATE_REJECTED", "Candidate evidence reference is not present in the supplied ChangeSet evidence");
 }

@@ -13,6 +13,7 @@ import {
     AuthenticationRequiredError,
     apiUrl,
     createArtifactRequest,
+    getArtifactRequest,
     getRepositoryActivity,
     type ActivityMoment,
     type ArtifactType,
@@ -21,7 +22,7 @@ import {
     type RepositoryActivity,
 } from "@/lib/api";
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
-import { browserTimeZone, dayLabel, dayName, defaultRepositoryId, formatCount, localDate, momentCount, week, weekSpan, type WeekChoice } from "@/lib/presentation";
+import { browserTimeZone, dayLabel, dayName, defaultRepositoryId, formatCount, localDate, lookupWindow, mondayOf, PRIVACY_LINE, retrySelection, startFailure, momentCount, week, weekSpan, type WeekChoice } from "@/lib/presentation";
 import { AppShell } from "@/components/desk/AppShell";
 import { Subtle, Swap } from "@/components/desk/motion";
 import "./compose.css";
@@ -82,6 +83,41 @@ export default function ComposePage() {
     }, [router]);
 
     useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
+
+    // "Try again" on a failed request lands here with ?retry=<id>: the same repository, picks, formats and note come back,
+    // ready to start a new request. The old one is never retried.
+    const restoring = useRef<string | null>(null);
+    useEffect(() => {
+        if (state !== "ready" || restoring.current !== null) return;
+        const id = new URLSearchParams(window.location.search).get("retry");
+        restoring.current = id ?? "";
+        if (!id) return;
+        void (async () => {
+            try {
+                const request = await getArtifactRequest(id);
+                const repository = repositories.find(item => item.id === request.repositoryId);
+                if (!repository) return;
+                const zone = browserTimeZone();
+                const activity = await getRepositoryActivity(repository.id, { ...lookupWindow(request.createdAt, zone), timeZone: zone });
+                const found = new Map(activity.days.flatMap(day => day.moments.map(moment => [moment.changeSetId, { moment, date: day.date }] as const)));
+                const ids = retrySelection(request);
+                const restored = ids.flatMap(changeSetId => found.get(changeSetId) ?? []);
+                setRepositoryId(repository.id);
+                try { window.localStorage.setItem(REMEMBERED_REPOSITORY, repository.id); } catch { /* nothing to remember */ }
+                setPicked(new Map(restored.map(item => [item.moment.changeSetId, item])));
+                setFormats(request.artifactTypes.length ? request.artifactTypes : ["X_POST"]);
+                setNote(request.instructions ?? "");
+                // Open the week the picks are in, if none are in this one.
+                if (restored.length && restored.every(item => mondayOf(item.date) < mondayOf(today))) { setDirection(-1); setChoice("LAST_WEEK"); }
+                if (restored.length < ids.length) setError(`Some of that work is no longer in ${repository.name}. Pick again from the week.`);
+            } catch (reason) {
+                if (reason instanceof AuthenticationRequiredError) router.replace("/");
+                // Otherwise start from an empty selection, as on any visit.
+            } finally {
+                window.history.replaceState(null, "", window.location.pathname);
+            }
+        })();
+    }, [state, repositories, today, router]);
 
     const shown = useMemo(() => week(choice, today), [choice, today]);
     const thisWeek = useMemo(() => week("THIS_WEEK", today), [today]);
@@ -209,9 +245,11 @@ export default function ComposePage() {
             router.push(`/dashboard/requests/${encodeURIComponent(created.id)}`);
         } catch (reason) {
             if (reason instanceof AuthenticationRequiredError) { router.replace("/"); return; }
-            setError(reason instanceof ApiClientError && reason.code === "NOT_FOUND"
+            // The picks, formats and note stay as they are, so trying again is one click.
+            const told = reason instanceof ApiClientError ? startFailure(reason, new Date(), timeZone) : null;
+            setError(told ?? (reason instanceof ApiClientError && reason.code === "NOT_FOUND"
                 ? `Some of that work is no longer in ${repository.name}. Pick again from the week.`
-                : reason instanceof Error ? reason.message : "The request could not be created.");
+                : reason instanceof Error ? reason.message : "The request could not be created."));
             setSubmitting(false);
         }
     }
@@ -334,6 +372,7 @@ export default function ComposePage() {
                                         <Swap k={submitting ? "busy" : "idle"}>{submitting ? "Starting the draft…" : "Draft the proofs"}</Swap>
                                     </button>
                                 </div>
+                                <p className="bd-privacy">{PRIVACY_LINE}</p>
                                 {formats.length === 0 && <p className="bd-cap">Pick at least one format.</p>}
                                 {chosen.length > TARGET_CAP && <p className="bd-cap">Drafts focus on {TARGET_CAP} moments at most; the rest add context.</p>}
                             </>

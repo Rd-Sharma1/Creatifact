@@ -221,6 +221,8 @@ html:has(.lp.dm) { scroll-behavior: smooth; }
 
 .dm-final { align-items: center; text-align: center; }
 .dm-final .lp-lede { max-width: 560px; margin-top: 16px; }
+/* What leaves the repository, beside the button that connects it. */
+.lp-privacy { max-width: 560px; margin: 20px auto 0; color: var(--mute); font-size: 13px; line-height: 1.55; text-wrap: pretty; }
 .dm-final-actions { justify-content: center; margin-top: 28px; }
 
 @media (max-width: 1000px) {

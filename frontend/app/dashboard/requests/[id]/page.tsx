@@ -22,7 +22,7 @@ import {
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArchiveArrowDownIcon, Copy01Icon, NewTwitterIcon, PencilEdit01Icon, SignatureIcon } from "@hugeicons/core-free-icons";
-import { arrangeProofs, browserTimeZone, characterCount, isRetrying, localDate, lookupWindow, momentCount, momentLabel, quoteOpening, requestHeading, requestPhase, roman, scopePhrase, statusLabel, typeLimit, typeName, type NamedMoment, type RequestPhase } from "@/lib/presentation";
+import { arrangeProofs, browserTimeZone, failureMessage, characterCount, isRetrying, localDate, lookupWindow, momentCount, momentLabel, quoteOpening, requestHeading, requestPhase, roman, scopePhrase, statusLabel, typeLimit, typeName, type NamedMoment, type RequestPhase } from "@/lib/presentation";
 import { AppShell } from "@/components/desk/AppShell";
 import { Shimmer, Swap } from "@/components/desk/motion";
 
@@ -132,7 +132,7 @@ function Proof({ candidate, number, actionable, artifact, roles, names, today, r
                         <>
                             <button type="button" className="dk-btn dk-btn-primary m-press" disabled={!draft.trim() || count > limit || busy !== null}
                                 onClick={() => void act("save", () => editCandidate(requestId, candidate.id, draft))}>
-                                <Swap k={busy ?? "idle"}>{busy === "save" ? "Checking…" : "Save"}</Swap>
+                                <Swap k={busy ?? "idle"}>{busy === "save" ? "Saving…" : "Save"}</Swap>
                             </button>
                             <button type="button" className="dk-btn dk-btn-text m-press" onClick={() => { setEditing(false); setFailure(null); setDraft(candidate.content); }}>Cancel</button>
                         </>
@@ -326,6 +326,8 @@ export default function ProofsPage() {
     const repository = repositories.find(item => item.id === request?.repositoryId);
     const retrying = request ? isRetrying(request) : false;
     const phase = request ? requestPhase(request.status, request.artifacts.length, request.artifactTypes.length, retrying) : null;
+    // Failed and not coming back. Proofs of another format may still be here to sign.
+    const stopped = request?.status === "FAILED" && !retrying;
     const targets = (request?.changeSets ?? []).filter(item => item.role === "TARGET").map(item => names.get(item.id));
     const context = (request?.changeSets ?? []).filter(item => item.role === "SUPPORTING").length;
     const heading = request ? requestHeading(request.scope, request.scope?.type === "CHANGE_SETS" ? request.scope.changeSetIds.map(id => names.get(id)) : targets) : { title: "Proofs", more: 0 };
@@ -376,8 +378,12 @@ export default function ProofsPage() {
                         {phase === "QUEUED" && <Shimmer text="Queued — drafting starts in a moment" />}
                         {phase === "DRAFTING" && <Shimmer text={`Reading ${readFrom} and setting proofs`} />}
                         {phase === "RETRYING" && <Shimmer text="Trying again. This can take a few minutes, and you can leave this page" />}
-                        {phase === "FAILED" && request.candidates.length === 0 && <span>Drafting didn’t finish and no proofs were set. <Link href="/dashboard" className="dk-mute" style={{ textDecoration: "underline" }}>Start a new draft</Link>.</span>}
-                        {(phase === "READY" || phase === "SIGNED" || (phase === "FAILED" && request.candidates.length > 0)) && (
+                        {/* Stopped for good: say why, and start a new request from the same selection (never this one again). */}
+                        {stopped && <>
+                            <span className="dk-agent-failure">{failureMessage(request.failureReason)}</span>
+                            <Link href={`/dashboard?retry=${encodeURIComponent(request.id)}`} className="dk-btn dk-btn-quiet m-press">Try again</Link>
+                        </>}
+                        {!stopped && (phase === "READY" || phase === "SIGNED") && (
                             <span>Drafted from {readFrom}. Every claim cites its source.</span>
                         )}
                         {(retrying || !terminal(request.status)) && <span className="dk-mono">Updates automatically</span>}
