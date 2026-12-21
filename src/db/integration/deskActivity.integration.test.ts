@@ -5,7 +5,8 @@ import { eq, sql } from "drizzle-orm";
 import { zonedDayBounds } from "../../app/common/timeZone.js";
 import { listArtifactRequestHistory, decodeHistoryCursor } from "../../app/modules/artifact-request/ArtifactRequestHistoryService.js";
 import { getArtifactRequestDetails } from "../../app/modules/artifact-request/ArtifactCandidateService.js";
-import { allChangeSetsBelongTo } from "../../app/modules/artifact-request/service.js";
+import { UsageLimitReachedError, UserUsageLimits } from "../../app/modules/usage/UserUsageLimits.js";
+import { allChangeSetsBelongTo, createArtifactRequest } from "../../app/modules/artifact-request/service.js";
 import { RepositoryActivityReader } from "../../app/modules/repository/activity/RepositoryActivityReader.js";
 import { buildRepositoryActivity } from "../../app/modules/repository/activity/RepositoryActivityService.js";
 import type { ChangeSetChange, ChangeSetCommit } from "../../domain/types.js";
@@ -220,6 +221,49 @@ describe("Desk activity endpoints (PostgreSQL)", () => {
         const { items } = await listArtifactRequestHistory(userId, { limit: 20, cursor: null }, database);
         assert.deepEqual([items[0]?.status, items[0]?.willRetry], ["FAILED", false]);
         await database.delete(aiRunTable).where(eq(aiRunTable.artifactRequestId, requestId));
+    });
+
+    it("lets only one of two simultaneous requests through when the user has one draft left today", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const userId = await fixture.createUser();
+        const repositoryId = await fixture.createRepository();
+        await fixture.grantRepository(userId, repositoryId);
+        const changeSetId = await fixture.createChangeSet(repositoryId, `${randomUUID()}...a`);
+        // Two counted drafts today, plus ones that don't count: failed for good, expired, and no user.
+        await fixture.createRequest(repositoryId, "COMPLETED", { userId });
+        await fixture.createRequest(repositoryId, "COMPLETED", { userId });
+        await fixture.createRequest(repositoryId, "FAILED", { userId, exhausted: true });
+        await fixture.createRequest(repositoryId, "GENERATING", { userId, createdAt: new Date(Date.now() - 11 * 60_000) });
+        await fixture.createRequest(repositoryId, "COMPLETED");
+
+        const sent: string[] = [];
+        const create = () => createArtifactRequest(
+            { repositoryId, artifactTypes: ["X_POST"], scope: { type: "CHANGE_SETS", changeSetIds: [changeSetId] } },
+            {
+                userId,
+                database,
+                budget: { assertAvailable: async () => {} },
+                // Room for both at once, so only the daily limit can stop the second.
+                userLimits: new UserUsageLimits({ perDay: 3, perMonth: 10, concurrent: 5 }, database),
+                activityMap: { recent: async () => [] },
+                intentResolver: { interpret: async () => ({ scope: { type: "CHANGE_SETS", changeSetIds: [changeSetId] }, focusTerms: [], clarification: null }) },
+                historyRetriever: { resolve: async () => [{ role: "TARGET", changeSet: { id: changeSetId } as never }] },
+                send: async event => { sent.push(event.data.artifactRequestId); },
+            },
+        );
+
+        const results = await Promise.allSettled([create(), create()]);
+        const created = results.flatMap(result => result.status === "fulfilled" && result.value.kind === "created" ? [result.value] : []);
+        const refused = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+        assert.equal(created.length, 1);
+        assert.equal(refused.length, 1);
+        assert.ok(refused[0] instanceof UsageLimitReachedError);
+        assert.equal(refused[0].details?.limit, "DAILY");
+        for (const item of created) fixture.trackRequest(item.request.id);
+        assert.deepEqual(sent, created.map(item => item.request.id));
+        const [row] = await database.select().from(artifactRequestTable).where(eq(artifactRequestTable.id, created[0]!.request.id));
+        assert.equal(row?.userId, userId);
     });
 
     it("accepts selected ChangeSets only when every id belongs to the repository", async t => {

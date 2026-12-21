@@ -43,6 +43,7 @@ Supported artifact types are `X_POST` and `LINKEDIN_POST`. Supported scopes are 
 - **Rejected drafts:** a platform with no valid draft is generated again in the same run, up to `GENERATION_FRESH_ATTEMPTS` times (default 1, 0 turns it off), and then fails for good.
 - **Permanent failures:** other 4xx responses and configuration errors stop at once. When any platform fails for good, the request stops retrying. Unusable model output gets one more try. Either way the request is marked exhausted (`generation_retry_exhausted_at`) when it stops for good.
 - **Daily AI limit:** new requests and generation runs stop with `GENERATION_PAUSED` (503) once the app has used `AI_DAILY_UNIT_BUDGET` units since 00:00 UTC (default 9,000 Cloudflare neurons), or while `AI_GENERATION_ENABLED=false`. Paused runs fail for good instead of retrying.
+- **Per-user limits:** each user gets `FREE_DRAFTS_PER_DAY` (3) drafts in any 24 hours, `FREE_DRAFTS_PER_MONTH` (10) in any 30 days and `FREE_CONCURRENT_DRAFTS` (1) at a time. A draft is one request, whatever the platforms. Requests that fail for good or expire don't count. Checked before any AI call and again, under a per-user lock, when the request is saved; refusals are 429 `USAGE_LIMIT_REACHED` with `details: { limit, resetsAt }`.
 - **Idempotency:** generation is idempotent per `(artifactRequestId, artifactType)`, so a failed type doesn't regenerate types that succeeded.
 
 ## Stack

@@ -43,7 +43,7 @@ function sendCandidateActionResult(res: Response, result: Awaited<ReturnType<typ
 export async function createArtifactRequestController(req: Request, res: Response): Promise<void> {
     const input = (res.locals.artifactRequestInput as ArtifactRequestCreateInput | undefined)
         ?? parseOrThrow(artifactRequestCreateSchema, req.body);
-    const result = await createArtifactRequest(input, { correlationId: res.locals.requestId });
+    const result = await createArtifactRequest(input, { correlationId: res.locals.requestId, userId: res.locals.userId as string });
     if (result.kind === "repository-not-found") throw new NotFoundError("Repository not found");
     if (result.kind === "change-sets-not-found") throw new NotFoundError("ChangeSet not found");
     if (result.kind === "empty-scope") {

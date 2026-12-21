@@ -12,9 +12,10 @@ import { UpstreamProviderError } from "../../common/errors.js";
 import { parseOrThrow } from "../../common/validation.js";
 import { inngest } from "../inngest/client.js";
 import { artifactGenerationRequestedEventSchema } from "../inngest/eventSchemas.js";
-import { artifactGenerationRetryService, type ArtifactGenerationRetryService } from "./ArtifactGenerationRetryService.js";
+import { ArtifactGenerationRetryService, artifactGenerationRetryService } from "./ArtifactGenerationRetryService.js";
 import { activityMapRepository, type ActivityMapReader } from "./activity/ActivityMapRepository.js";
 import { globalAiBudget, type AiBudgetGuard } from "../usage/GlobalAiBudget.js";
+import { userUsageLimits, type UserLimitGuard } from "../usage/UserUsageLimits.js";
 import { artifactIntentResolver, type ArtifactIntentInterpreter } from "./intent/ArtifactIntentResolver.js";
 import { workHistoryRetriever, type WorkHistoryRetrieverContract } from "./retrieval/WorkHistoryRetriever.js";
 import type { ArtifactRequestCreateInput } from "./schema.js";
@@ -65,20 +66,28 @@ export async function createArtifactRequest(
         intentResolver?: ArtifactIntentInterpreter;
         historyRetriever?: WorkHistoryRetrieverContract;
         correlationId?: string;
+        /** The signed-in user the request is for. */
+        userId: string;
         budget?: AiBudgetGuard;
-    } = {},
+        userLimits?: UserLimitGuard;
+        database?: typeof db;
+        send?: (event: { name: "artifact/generation.requested"; data: { artifactRequestId: string; correlationId?: string | undefined } }) => Promise<unknown>;
+    },
 ): Promise<CreateArtifactRequestResult> {
-    // First, because interpreting the request is already an LLM call.
+    const database = dependencies.database ?? db;
+    const userLimits = dependencies.userLimits ?? userUsageLimits;
+    // Both before any LLM call: interpreting the request is already one.
     await (dependencies.budget ?? globalAiBudget).assertAvailable();
+    await userLimits.precheck(dependencies.userId);
 
-    const [existingRepository] = await db
+    const [existingRepository] = await database
         .select({ id: repository.id })
         .from(repository)
         .where(eq(repository.id, input.repositoryId));
 
     if (!existingRepository) return { kind: "repository-not-found" };
 
-    if (input.scope?.type === "CHANGE_SETS" && !await allChangeSetsBelongTo(existingRepository.id, input.scope.changeSetIds)) {
+    if (input.scope?.type === "CHANGE_SETS" && !await allChangeSetsBelongTo(existingRepository.id, input.scope.changeSetIds, database)) {
         return { kind: "change-sets-not-found" };
     }
 
@@ -102,11 +111,13 @@ export async function createArtifactRequest(
     const targetChangeSets = resolvedChangeSets.filter(item => item.role === "TARGET");
     if (targetChangeSets.length === 0) return { kind: "empty-scope" };
 
-    const createdRequest = await db.transaction(async tx => {
+    const createdRequest = await database.transaction(async tx => {
+        await userLimits.lockAndCheck(dependencies.userId, tx);
         const [request] = await tx
             .insert(artifactRequestTable)
             .values({
                 repositoryId: existingRepository.id,
+                userId: dependencies.userId,
                 instructions: input.instructions ?? null,
                 scope: intent.scope,
                 status: "PENDING",
@@ -133,13 +144,13 @@ export async function createArtifactRequest(
         return request;
     });
 
-    await sendOrFail(createdRequest.id, () => inngest.send({
+    await sendOrFail(createdRequest.id, () => (dependencies.send ?? (event => inngest.send(event)))({
         name: "artifact/generation.requested",
         data: parseOrThrow(artifactGenerationRequestedEventSchema, {
             artifactRequestId: createdRequest.id,
             ...(dependencies.correlationId ? { correlationId: dependencies.correlationId } : {}),
         }),
-    }));
+    }), new ArtifactGenerationRetryService(database));
 
     return {
         kind: "created",

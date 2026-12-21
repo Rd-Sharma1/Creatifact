@@ -52,6 +52,7 @@ describe("GlobalAiBudget", () => {
         await assert.rejects(createArtifactRequest(
             { repositoryId: "repository-id", instructions: "Write about login", artifactTypes: ["X_POST"] },
             {
+                userId: "user-id",
                 budget: makeBudget(9_000).budget,
                 intentResolver: { interpret: async () => { llmCalls++; throw new Error("unexpected call"); } },
             },

@@ -1,0 +1,3 @@
+ALTER TABLE "artifact_requests" ADD COLUMN "user_id" uuid;--> statement-breakpoint
+ALTER TABLE "artifact_requests" ADD CONSTRAINT "artifact_requests_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "artifact_requests_user_id_created_at_idx" ON "artifact_requests" USING btree ("user_id","created_at");
