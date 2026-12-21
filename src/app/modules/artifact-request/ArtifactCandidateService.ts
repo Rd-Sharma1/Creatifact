@@ -9,6 +9,8 @@ import {
     artifactTable,
 } from "../../../db/schema.js";
 import { artifactGenerationContextService } from "../artifact-generation/ArtifactGenerationContextService.js";
+import { findFailureReason } from "./failureReason.js";
+import { effectiveStatus } from "./requestExpiry.js";
 import { willRetryGeneration } from "./ArtifactGenerationRetryService.js";
 import { CandidateValidationError, candidateValidator } from "../artifact-generation/CandidateValidator.js";
 
@@ -31,9 +33,12 @@ export async function getArtifactRequestDetails(artifactRequestId: string, datab
             .orderBy(artifactCandidateTable.type, artifactCandidateTable.ordinal),
         database.select().from(artifactTable).where(eq(artifactTable.artifactRequestId, artifactRequestId)),
     ]);
+    const status = effectiveStatus(request);
     return {
         ...request,
+        status,
         willRetry: willRetryGeneration(request),
+        failureReason: status === "FAILED" ? await findFailureReason(artifactRequestId, database) : null,
         artifactTypes: types.map(item => item.type),
         changeSets: changeSets.map(item => ({ id: item.changeSetId, role: item.role })),
         candidates,
@@ -42,9 +47,12 @@ export async function getArtifactRequestDetails(artifactRequestId: string, datab
 }
 
 async function lockRequest(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], artifactRequestId: string) {
-    const [request] = await tx.select({ id: artifactRequestTable.id, status: artifactRequestTable.status })
-        .from(artifactRequestTable).where(eq(artifactRequestTable.id, artifactRequestId)).for("update");
-    return request;
+    const [request] = await tx.select({
+        id: artifactRequestTable.id,
+        status: artifactRequestTable.status,
+        createdAt: artifactRequestTable.createdAt,
+    }).from(artifactRequestTable).where(eq(artifactRequestTable.id, artifactRequestId)).for("update");
+    return request && { id: request.id, status: effectiveStatus(request) };
 }
 
 export async function editArtifactCandidate(input: {
@@ -59,10 +67,11 @@ export async function editArtifactCandidate(input: {
         ));
     if (!initialCandidate) return { kind: "not-found" };
 
-    const [initialRequest] = await db.select({ status: artifactRequestTable.status })
+    const [initialRequest] = await db.select({ status: artifactRequestTable.status, createdAt: artifactRequestTable.createdAt })
         .from(artifactRequestTable).where(eq(artifactRequestTable.id, input.artifactRequestId));
     if (!initialRequest) return { kind: "not-found" };
-    if (initialRequest.status !== "COMPLETED" && initialRequest.status !== "FAILED") {
+    const initialStatus = effectiveStatus(initialRequest);
+    if (initialStatus !== "COMPLETED" && initialStatus !== "FAILED") {
         return { kind: "conflict", message: "Candidates can only be edited after generation ends" };
     }
     if (initialCandidate.status !== "READY") {

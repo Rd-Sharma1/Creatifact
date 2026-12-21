@@ -46,7 +46,7 @@ export class OpenRouterCandidateGenerator {
         private readonly validator: Pick<CandidateValidator, "validate"> = candidateValidator,
     ) {}
 
-    async generate(context: ArtifactGenerationContext, trace?: ArtifactGenerationTrace): Promise<GeneratedArtifactCandidates> {
+    async generate(context: ArtifactGenerationContext, trace?: ArtifactGenerationTrace, signal?: AbortSignal): Promise<GeneratedArtifactCandidates> {
         const platform = this.artifactType === "X_POST" ? "X" : "LinkedIn";
         const sanitizedInstructions = context.artifactRequest.instructions === null
             ? null
@@ -83,6 +83,7 @@ export class OpenRouterCandidateGenerator {
             }),
             maxOutputTokens: this.artifactType === "X_POST" ? 1600 : 2400,
             schema: candidatesSchema,
+            signal,
             telemetry: {
                 ...(trace ?? { artifactRequestId: context.artifactRequest.id }),
                 operation: "generation",
@@ -99,6 +100,7 @@ export class OpenRouterCandidateGenerator {
                     candidate,
                     evidence,
                     trace: trace ?? { artifactRequestId: context.artifactRequest.id },
+                    signal,
                 });
                 accepted.push(candidate);
             } catch (error) {
