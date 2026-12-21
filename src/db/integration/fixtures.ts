@@ -59,7 +59,7 @@ export class IntegrationFixture {
     async createRequest(
         repositoryId: string,
         status: "PENDING" | "GENERATING" | "COMPLETED" | "FAILED" = "COMPLETED",
-        options: { createdAt?: Date; artifactTypes?: ArtifactType[] } = {},
+        options: { createdAt?: Date; artifactTypes?: ArtifactType[]; userId?: string; exhausted?: boolean } = {},
     ) {
         const [created] = await this.database.insert(artifactRequestTable).values({
             repositoryId,
@@ -67,6 +67,8 @@ export class IntegrationFixture {
             instructions: "Synthetic integration-test request",
             scope: { type: "LATEST" },
             ...(options.createdAt ? { createdAt: options.createdAt } : {}),
+            ...(options.userId ? { userId: options.userId } : {}),
+            ...(options.exhausted ? { generationRetryExhaustedAt: new Date() } : {}),
         }).returning({ id: artifactRequestTable.id });
         if (!created) throw new Error("Test ArtifactRequest insert returned no ID");
         this.requestIds.push(created.id);
@@ -116,6 +118,10 @@ export class IntegrationFixture {
         if (!created) throw new Error("Test ChangeSet insert returned no ID");
         this.changeSetIds.push(created.id);
         return created.id;
+    }
+
+    trackRequest(requestId: string): void {
+        this.requestIds.push(requestId);
     }
 
     trackChangeSet(changeSetId: string): void {

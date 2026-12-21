@@ -119,6 +119,8 @@ export const changeSetTable = pgTable(
 
 export const artifactRequestTable = pgTable("artifact_requests", {
     id: uuid("id").primaryKey().defaultRandom(),
+    // Who asked for it. Null for requests made before per-user limits; those count against no one.
+    userId: uuid("user_id").references(() => user.id),
     repositoryId: uuid("repository_id")
         .notNull()
         .references(() => repository.id),
@@ -129,7 +131,7 @@ export const artifactRequestTable = pgTable("artifact_requests", {
     generationRetryExhaustedAt: timestamp("generation_retry_exhausted_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}, table => [index("artifact_requests_user_id_created_at_idx").on(table.userId, table.createdAt)]);
 
 export const artifactRequestTypeTable = pgTable(
     "artifact_request_type",
