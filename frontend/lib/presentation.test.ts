@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ArtifactCandidate } from "./api.js";
-import { addDays, arrangeProofs, dayName, formatCount, quoteOpening, lookupWindow, momentLabel, requestHeading, statusLabel, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, isRetrying, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
+import { failureMessage, resumeTime, retrySelection, startFailure, addDays, arrangeProofs, dayName, formatCount, quoteOpening, lookupWindow, momentLabel, requestHeading, statusLabel, characterCount, dayLabel, defaultRepositoryId, greeting, groupByOwner, historyStatus, historyTitle, isRetrying, localDate, mondayOf, relativeTime, week, weekSpan, requestPhase, roman, scopePhrase, scopeTitle } from "./presentation.js";
 
 function candidate(id: string, ordinal: number, status: ArtifactCandidate["status"]): ArtifactCandidate {
     return {
@@ -210,5 +210,37 @@ describe("naming a request's moments", () => {
         assert.equal(statusLabel("READY", 1, 2), "1 of 2 signed");
         assert.equal(statusLabel("READY", 0, 2), "Ready to sign");
         assert.equal(statusLabel("SIGNED", 2, 2), "Signed off");
+    });
+});
+
+describe("when drafting can't go on", () => {
+    it("explains each failure, and reads a missing reason as ours", () => {
+        assert.equal(failureMessage("AI_UNAVAILABLE"), "The AI service didn’t respond. Try again in a few minutes.");
+        assert.match(failureMessage("DRAFTS_REJECTED"), /^We couldn’t back up every claim with your code/);
+        const ours = "Something went wrong on our side. Your selection is still here, so you can try again.";
+        assert.equal(failureMessage("INTERNAL"), ours);
+        assert.equal(failureMessage(null), ours);
+        assert.equal(failureMessage(undefined), ours);
+    });
+
+    it("says when drafting resumes, in the user's own time", () => {
+        const now = new Date("2026-12-21T15:00:00Z");
+        assert.equal(resumeTime("2026-12-22T00:00:00Z", now, "Asia/Kolkata"), "Tue 22 Dec, 05:30");
+        assert.equal(resumeTime("2026-12-22T00:00:00Z", now, "America/New_York"), "19:00");
+        const paused = (resumesAt: string | null) => startFailure({ status: 503, code: "GENERATION_PAUSED", details: { resumesAt } }, now, "America/New_York");
+        assert.equal(paused("2026-12-22T00:00:00Z"), "We’ve reached today’s drafting capacity. Try again after 19:00.");
+        assert.equal(paused(null), "Drafting is paused right now. Please try again later.");
+    });
+
+    it("treats a queue we can't reach like any other fault of ours, and leaves the rest alone", () => {
+        const now = new Date();
+        assert.match(startFailure({ status: 502, code: "UPSTREAM_PROVIDER_ERROR", details: {} }, now, "UTC")!, /^Something went wrong on our side/);
+        assert.match(startFailure({ status: 500, code: "INTERNAL_ERROR", details: {} }, now, "UTC")!, /^Something went wrong on our side/);
+        assert.equal(startFailure({ status: 404, code: "NOT_FOUND", details: {} }, now, "UTC"), null);
+    });
+
+    it("starts a new attempt from the picks, or from what a range was drafted about", () => {
+        assert.deepEqual(retrySelection({ scope: { type: "CHANGE_SETS", changeSetIds: ["b", "a"] }, changeSets: [{ id: "a", role: "TARGET" }] }), ["b", "a"]);
+        assert.deepEqual(retrySelection({ scope: { type: "THIS_WEEK" }, changeSets: [{ id: "a", role: "TARGET" }, { id: "c", role: "SUPPORTING" }] }), ["a"]);
     });
 });

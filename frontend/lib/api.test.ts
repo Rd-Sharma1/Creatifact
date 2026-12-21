@@ -141,4 +141,15 @@ describe("frontend API client", () => {
             globalThis.fetch = originalFetch;
         }
     });
+
+    it("keeps an error's details, such as when drafting resumes", async () => {
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = async () => Response.json({ error: { code: "GENERATION_PAUSED", message: "Drafting is paused right now. Please try again later.", details: { resumesAt: "2026-12-22T00:00:00.000Z" } }, requestId: null }, { status: 503 });
+        try {
+            await assert.rejects(createArtifactRequest({ repositoryId: "r", artifactTypes: ["X_POST"] }), (error: unknown) =>
+                error instanceof ApiClientError && error.code === "GENERATION_PAUSED" && error.details.resumesAt === "2026-12-22T00:00:00.000Z");
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    });
 });

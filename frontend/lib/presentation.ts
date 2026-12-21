@@ -1,4 +1,4 @@
-import type { ArtifactCandidate, ArtifactRequestHistoryItem, ArtifactRequestScope, ArtifactRequestStatus, ArtifactType } from "./api";
+import type { ArtifactCandidate, ArtifactRequestDetail, ArtifactRequestHistoryItem, ArtifactRequestScope, ArtifactRequestStatus, ArtifactType, FailureReason } from "./api";
 
 export const typeName: Record<ArtifactType, string> = { X_POST: "X post", LINKEDIN_POST: "LinkedIn post" };
 export const typeLimit: Record<ArtifactType, number> = { X_POST: 280, LINKEDIN_POST: 3000 };
@@ -68,6 +68,44 @@ export type RequestPhase = "QUEUED" | "DRAFTING" | "RETRYING" | "READY" | "SIGNE
 export function isRetrying(request: { status: ArtifactRequestStatus; willRetry?: boolean }): boolean {
     return request.status === "FAILED" && request.willRetry === true;
 }
+
+/* ---------- When drafting can't go on (wording approved 2026-12-21) ---------- */
+
+/** What a request that failed for good says. A missing reason (an older API) reads as our fault. */
+export function failureMessage(reason: FailureReason | null | undefined): string {
+    if (reason === "AI_UNAVAILABLE") return "The AI service didn’t respond. Try again in a few minutes.";
+    if (reason === "DRAFTS_REJECTED") return "We couldn’t back up every claim with your code, so we didn’t show those drafts. Try again, or pick different work.";
+    return "Something went wrong on our side. Your selection is still here, so you can try again.";
+}
+
+/** When drafting resumes, in the user's zone: "05:30" later today, "Tue 22 Dec, 05:30" on another day. */
+export function resumeTime(resumesAt: string, now: Date, timeZone: string): string {
+    const at = new Date(resumesAt);
+    const time = at.toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" });
+    if (localDate(at, timeZone) === localDate(now, timeZone)) return time;
+    return `${at.toLocaleDateString("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short" })}, ${time}`;
+}
+
+/** What creating a request says when the server can't start one: paused, or out of order on our side. Null for anything else. */
+export function startFailure(error: { status: number; code: string; details: Record<string, unknown> }, now: Date, timeZone: string): string | null {
+    if (error.code === "GENERATION_PAUSED") {
+        const resumesAt = typeof error.details.resumesAt === "string" ? error.details.resumesAt : null;
+        return resumesAt
+            ? `We’ve reached today’s drafting capacity. Try again after ${resumeTime(resumesAt, now, timeZone)}.`
+            : "Drafting is paused right now. Please try again later.";
+    }
+    if (error.code === "UPSTREAM_PROVIDER_ERROR" || error.status >= 500) return failureMessage("INTERNAL");
+    return null;
+}
+
+/** The moments a new attempt should start from: the ones picked, or, for a range, the ones it was drafted about. */
+export function retrySelection(request: Pick<ArtifactRequestDetail, "scope" | "changeSets">): string[] {
+    if (request.scope?.type === "CHANGE_SETS") return request.scope.changeSetIds;
+    return request.changeSets.filter(item => item.role === "TARGET").map(item => item.id);
+}
+
+/** Shown beside the Draft action and on the landing page. */
+export const PRIVACY_LINE = "To write drafts, Creatifact sends commit messages and code changes from the repo you pick to an open AI model hosted by Cloudflare, which doesn’t train on them. We never send the whole repository, and we never post for you.";
 
 export function requestPhase(status: ArtifactRequestStatus, approvedTypes: number, requestedTypes: number, retrying = false): RequestPhase {
     if (status === "PENDING") return "QUEUED";
