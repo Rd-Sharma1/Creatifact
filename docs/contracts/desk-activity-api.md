@@ -165,7 +165,9 @@ Newest first, across every repository the user can still access.
 - `approvedTypes`: the artifact types that already have an `Artifact` (a selected candidate).
   Desk uses it for the green "approved" dot.
 - `willRetry`: `true` only while a `FAILED` request is waiting for another automatic try. When it is
-  `false`, a `FAILED` request has stopped for good. `GET /api/artifact-requests/:id` returns it too.
+  `false`, a `FAILED` request has stopped for good. `GET /api/artifact-requests/:id` returns it too,
+  along with `failureReason`: `AI_UNAVAILABLE`, `DRAFTS_REJECTED` or `INTERNAL` while the status is
+  `FAILED`, otherwise `null`. A request not finished 10 minutes after it was created reads as `FAILED`.
 - `headline`: the headline (endpoint 1 rules) of the request's newest **TARGET** ChangeSet, or
   `null` if it has none. Again deterministic.
 - `nextCursor`: `null` on the last page.

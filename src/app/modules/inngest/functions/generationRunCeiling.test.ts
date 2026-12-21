@@ -17,6 +17,8 @@ const limits = readGenerationRetryLimits({});
 async function runToCompletion(types: ArtifactType[], callLlm: (type: ArtifactType) => Promise<unknown>, freshAttempts = limits.freshAttempts, checkBudget = async () => {}) {
     const row = { status: "PENDING" as ArtifactRequestStatus, requeues: 0, exhausted: false };
     const persistence: ArtifactGenerationPersistence = {
+        async expiresAt() { return new Date(Date.now() + 60_000); },
+        async markExpired() { assert.fail("the request has not expired"); },
         async markGenerating() {
             if (row.status === "PENDING") row.status = "GENERATING";
             return row.status;
@@ -102,12 +104,12 @@ describe("generation run ceiling", () => {
         assert.deepEqual(result.row, { status: "FAILED", requeues: 0, exhausted: true });
     });
 
-    it("stops at six runs when every attempt fails transiently", async () => {
+    it("stops at four runs when every attempt fails transiently", async () => {
         for (const status of [429, 503, undefined]) {
             const result = await runToCompletion(["X_POST"], async () => { throw new UpstreamProviderError("Gemini", status); });
-            assert.equal(result.runs, 6);
-            assert.equal(result.llmCalls, 6);
-            assert.deepEqual(result.row, { status: "FAILED", requeues: 2, exhausted: true });
+            assert.equal(result.runs, 4);
+            assert.equal(result.llmCalls, 4);
+            assert.deepEqual(result.row, { status: "FAILED", requeues: 1, exhausted: true });
         }
     });
 

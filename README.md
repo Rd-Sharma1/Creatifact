@@ -13,7 +13,7 @@ GitHub push ──webhook──▶ /api/webhook/github (HMAC verified)
                                └─ Inngest: retrieve-changeset → ChangeSet (repositoryId, basehead)
 
 User request ──▶ POST /api/artifact-requests
-                  ├─ ArtifactRequest (PENDING) + outbox row, in one transaction
+                  ├─ ArtifactRequest (PENDING)
                   └─ event artifact/generation.requested
                        └─ Inngest: artifact generation
                             1. resolve scope (explicit, or interpreted by Gemini)
@@ -36,9 +36,10 @@ Supported artifact types are `X_POST` and `LINKEDIN_POST`. Supported scopes are 
 
 ### Reliability
 
-- **Outbox:** the request and an outbox row are written in one transaction, and the event is sent right away. If that send fails, the `dispatch-artifact-generation-outbox` cron (every 15 minutes) redelivers undelivered rows.
+- **Sending the event:** the event that starts drafting is sent right after the request is saved. If that fails, the request is marked failed at once and the API returns an error.
+- **Expiry:** a request that hasn't finished `ARTIFACT_REQUEST_TTL_MINUTES` after it was created (default 10) fails for good. No AI call starts or keeps running after that. Reads treat it as failed straight away, and the daily `expire-stale-artifact-requests` cron updates leftover rows. The `artifact_generation_outbox` table is no longer used.
 - **Provider overloads:** 503 responses from the LLM provider are retried in-process after 1s, 2s and 4s, before Inngest's own step retries.
-- **Failed requests:** only failures that can clear up on their own (network errors, timeouts, 408, 429, 5xx) are retried. Inngest retries the step `GENERATION_STEP_RETRIES` times (default 1). Then `onFailure` marks the request `FAILED`, waits (1m, then 5m), requeues it as `PENDING` and sends a new event, up to `GENERATION_MAX_REQUEUES` times (default 2). That is at most 6 runs per request.
+- **Failed requests:** only failures that can clear up on their own (network errors, timeouts, 408, 429, 5xx) are retried. Inngest retries the step `GENERATION_STEP_RETRIES` times (default 1). Then `onFailure` marks the request `FAILED`, waits 1 minute, requeues it as `PENDING` and sends a new event, up to `GENERATION_MAX_REQUEUES` times (default 1). That is at most 4 runs per request.
 - **Rejected drafts:** a platform with no valid draft is generated again in the same run, up to `GENERATION_FRESH_ATTEMPTS` times (default 1, 0 turns it off), and then fails for good.
 - **Permanent failures:** other 4xx responses and configuration errors stop at once. When any platform fails for good, the request stops retrying. Unusable model output gets one more try. Either way the request is marked exhausted (`generation_retry_exhausted_at`) when it stops for good.
 - **Daily AI limit:** new requests and generation runs stop with `GENERATION_PAUSED` (503) once the app has used `AI_DAILY_UNIT_BUDGET` units since 00:00 UTC (default 9,000 Cloudflare neurons), or while `AI_GENERATION_ENABLED=false`. Paused runs fail for good instead of retrying.
@@ -126,7 +127,7 @@ The GitHub OAuth callback needs HTTPS, and the session cookie is `SameSite=Lax`.
 - If your network blocks outbound 5432, run migrations through the transaction pooler (port 6543) instead.
 
 **Inngest Cloud**
-- Sync the app at `https://api.creatifact.ridam.in/api/inngest`.
+- Sync the app at `https://api.creatifact.ridam.in/api/inngest`. Resync after any deploy that changes a function, its retries or its schedule; Inngest keeps the old settings until then.
 
 **Why the frontend is on a subdomain:** the frontend and API must share the registrable domain `ridam.in`, because the session cookie is `SameSite=Lax` and host-only on the API domain. The OAuth callback always redirects to `/dashboard` on `APP_ORIGIN` and never accepts a caller-supplied return URL.
 
@@ -148,7 +149,7 @@ The GitHub OAuth callback needs HTTPS, and the session cookie is `SameSite=Lax`.
 | `GET` | `/api/repositories/:id/activity?from&to&timeZone` | The repository's ChangeSets ("moments") grouped by day in the user's time zone, with headline and housekeeping flag; never patches |
 | `GET` | `/api/artifact-requests?limit&cursor` | The user's requests newest first, with approved types, headline and `willRetry` (cursor pagination) |
 | `POST` | `/api/artifact-requests` | Create a request and queue generation. `scope` is optional; omit it to have the server interpret the instructions. `scope: { type: "CHANGE_SETS", changeSetIds }` picks moments directly; optional `timeZone` resolves day-based scopes in the user's zone. |
-| `GET` | `/api/artifact-requests/:id` | Status, `willRetry`, resolved context, candidates and final Artifacts |
+| `GET` | `/api/artifact-requests/:id` | Status, `willRetry`, `failureReason` (`AI_UNAVAILABLE`, `DRAFTS_REJECTED`, `INTERNAL`, or `null` unless failed), resolved context, candidates and final Artifacts |
 | `PATCH` | `/api/artifact-requests/:id/candidates/:candidateId` | Edit a candidate. Checks length, secrets and evidence quotes; makes no AI call. |
 | `POST` | `/api/artifact-requests/:id/candidates/:candidateId/select` | Select a candidate and create its Artifact |
 | `POST` | `/api/artifact-requests/:id/candidates/:candidateId/discard` | Discard a candidate |
@@ -213,7 +214,7 @@ The integration suite covers:
 - repository grant isolation
 - ChangeSet duplicate persistence
 - candidate selection idempotency
-- outbox persistence
+- request expiry and cleanup
 - the `onFailure` retry flow
 
 Tests use synthetic records with unique IDs and delete only the rows they create.

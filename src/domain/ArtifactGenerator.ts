@@ -2,5 +2,5 @@ import type { ArtifactGenerationContext, ArtifactGenerationTrace, ArtifactType, 
 
 export interface ArtifactGenerator {
     readonly artifactType: ArtifactType;
-    generate(context: ArtifactGenerationContext, trace?: ArtifactGenerationTrace): Promise<GeneratedArtifactCandidates>;
+    generate(context: ArtifactGenerationContext, trace?: ArtifactGenerationTrace, signal?: AbortSignal): Promise<GeneratedArtifactCandidates>;
 }

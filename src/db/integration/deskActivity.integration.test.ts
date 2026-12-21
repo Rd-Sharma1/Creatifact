@@ -9,7 +9,7 @@ import { allChangeSetsBelongTo } from "../../app/modules/artifact-request/servic
 import { RepositoryActivityReader } from "../../app/modules/repository/activity/RepositoryActivityReader.js";
 import { buildRepositoryActivity } from "../../app/modules/repository/activity/RepositoryActivityService.js";
 import type { ChangeSetChange, ChangeSetCommit } from "../../domain/types.js";
-import { artifactRequestTable } from "../schema.js";
+import { aiRunTable, artifactRequestTable } from "../schema.js";
 import { createTestDatabase } from "../testDatabase.js";
 import { IntegrationFixture } from "./fixtures.js";
 
@@ -201,6 +201,25 @@ describe("Desk activity endpoints (PostgreSQL)", () => {
             assert.equal(items.find(item => item.id === id)?.willRetry, expected);
             assert.equal((await getArtifactRequestDetails(id, database))?.willRetry, expected);
         }
+    });
+
+    it("reports an expired request as failed, with the reason, before its row is updated", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const userId = await fixture.createUser();
+        const repositoryId = await fixture.createRepository();
+        await fixture.grantRepository(userId, repositoryId);
+        const requestId = await fixture.createRequest(repositoryId, "GENERATING", { createdAt: new Date(Date.now() - 11 * 60_000) });
+        await database.insert(aiRunTable).values({
+            artifactRequestId: requestId, operation: "generation", promptVersion: "test", startedAt: new Date(), durationMs: 1,
+            outcome: "FAILED", failureCategory: "UPSTREAM", workflowRunId: "run", retryAttempt: 0,
+        });
+
+        const details = await getArtifactRequestDetails(requestId, database);
+        assert.deepEqual([details?.status, details?.willRetry, details?.failureReason], ["FAILED", false, "AI_UNAVAILABLE"]);
+        const { items } = await listArtifactRequestHistory(userId, { limit: 20, cursor: null }, database);
+        assert.deepEqual([items[0]?.status, items[0]?.willRetry], ["FAILED", false]);
+        await database.delete(aiRunTable).where(eq(aiRunTable.artifactRequestId, requestId));
     });
 
     it("accepts selected ChangeSets only when every id belongs to the repository", async t => {

@@ -52,6 +52,12 @@ export class ArtifactGenerationWorkflowService {
         workflowRunId?: string,
         retryAttempt?: number,
     ): Promise<ArtifactGenerationOutcome[]> {
+        const expiresAt = await this.persistence.expiresAt(artifactRequestId);
+        const msLeft = expiresAt.getTime() - Date.now();
+        if (msLeft <= 0) return this.expire(artifactRequestId, []);
+        // Passed down to every AI call, so none starts or keeps running after the request has expired.
+        const expired = AbortSignal.timeout(msLeft);
+
         let status: Awaited<ReturnType<ArtifactGenerationPersistence["markGenerating"]>>;
         try {
             status = await this.persistence.markGenerating(artifactRequestId);
@@ -89,6 +95,7 @@ export class ArtifactGenerationWorkflowService {
         let canRecover = true;
 
         for (const type of context.requestedArtifactTypes) {
+            if (expired.aborted) break;
             let stage = "candidate_lookup";
             try {
                 const existing = await this.persistence.findCandidates(artifactRequestId, type);
@@ -99,7 +106,7 @@ export class ArtifactGenerationWorkflowService {
                 }
 
                 stage = "generation_and_evaluation";
-                const generated = await this.generateWithFreshAttempts(context, type, trace);
+                const generated = await this.generateWithFreshAttempts(context, type, trace, expired);
                 stage = "candidate_persistence";
                 const candidates = await this.persistence.persistCandidatesIfAbsent(artifactRequestId, generated);
                 outcomes.push({ type, candidates });
@@ -122,6 +129,7 @@ export class ArtifactGenerationWorkflowService {
             }
         }
 
+        if (expired.aborted && outcomes.length < context.requestedArtifactTypes.length) return this.expire(artifactRequestId, outcomes);
         if (failedTypes.length > 0) throw new ArtifactTypesGenerationFailedError(failedTypes, canRecover);
         try {
             await this.persistence.markCompleted(artifactRequestId);
@@ -139,11 +147,15 @@ export class ArtifactGenerationWorkflowService {
         context: ArtifactGenerationContext,
         type: ArtifactType,
         trace: ArtifactGenerationTrace,
+        expired: AbortSignal,
     ): Promise<GeneratedArtifactCandidates> {
         let rejection: CandidateValidationError | undefined;
         for (let freshAttempt = 0; freshAttempt <= this.freshAttempts; freshAttempt++) {
             try {
-                return await this.generationService.generateType(context, type, trace);
+                expired.throwIfAborted();
+                const generated = await this.generationService.generateType(context, type, trace, expired);
+                expired.throwIfAborted(); // Finished too late: the user has already been told it failed.
+                return generated;
             } catch (error) {
                 if (error instanceof CandidateValidationError) {
                     rejection = error;
@@ -160,6 +172,13 @@ export class ArtifactGenerationWorkflowService {
             }
         }
         throw rejection;
+    }
+
+    // Returns normally, so Inngest neither retries the run nor requeues the request.
+    private async expire(artifactRequestId: string, outcomes: ArtifactGenerationOutcome[]): Promise<ArtifactGenerationOutcome[]> {
+        await this.persistence.markExpired(artifactRequestId);
+        this.logger("warn", "artifact_generation.expired", { artifactRequestId });
+        return outcomes;
     }
 
     private logWorkflowFailure(

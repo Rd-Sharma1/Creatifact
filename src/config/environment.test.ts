@@ -29,8 +29,8 @@ describe("environment configuration", () => {
         });
     });
 
-    it("defaults generation retries to six runs per request and rejects out-of-range values", () => {
-        assert.deepEqual(readGenerationRetryLimits({}), { stepRetries: 1, maxRequeues: 2, freshAttempts: 1 });
+    it("defaults generation retries to four runs per request and rejects out-of-range values", () => {
+        assert.deepEqual(readGenerationRetryLimits({}), { stepRetries: 1, maxRequeues: 1, freshAttempts: 1 });
         assert.deepEqual(readGenerationRetryLimits({ GENERATION_STEP_RETRIES: "", GENERATION_MAX_REQUEUES: "0", GENERATION_FRESH_ATTEMPTS: "0" }), { stepRetries: 1, maxRequeues: 0, freshAttempts: 0 });
         for (const value of ["-1", "6", "1.5", "many"]) {
             assert.throws(() => readGenerationRetryLimits({ GENERATION_STEP_RETRIES: value }), ConfigurationError, value);

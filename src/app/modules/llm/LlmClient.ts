@@ -5,7 +5,15 @@ import { aiRunTelemetry, type AiFailureCategory, type AiOperation, type AiRunRec
 
 export type LlmTask = "scope" | "generation";
 
-export type LlmPrompt = { task: LlmTask; system: string; user: string; maxOutputTokens: number; schema: z.ZodType };
+export type LlmPrompt = {
+    task: LlmTask;
+    system: string;
+    user: string;
+    maxOutputTokens: number;
+    schema: z.ZodType;
+    /** Stops a call in progress and prevents new ones, for example once the request has expired. */
+    signal?: AbortSignal | undefined;
+};
 
 export type LlmRequest<T> = LlmPrompt & {
     schema: z.ZodType<T>;
@@ -89,11 +97,12 @@ export abstract class HttpLlmClient implements LlmClient {
             let response: Response;
             for (let overloadRetry = 0; ; overloadRetry++) {
                 try {
+                    input.signal?.throwIfAborted();
                     response = await this.fetcher(request.url, {
                         method: "POST",
                         headers: { "content-type": "application/json", ...request.headers },
                         body: JSON.stringify(request.body),
-                        signal: AbortSignal.timeout(this.timeoutMs),
+                        signal: AbortSignal.any([AbortSignal.timeout(this.timeoutMs), ...(input.signal ? [input.signal] : [])]),
                     });
                 } catch (error) {
                     throw this.requestError(error);

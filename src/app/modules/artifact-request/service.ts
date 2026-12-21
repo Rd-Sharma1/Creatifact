@@ -1,7 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../../../db/index.js";
 import {
-    artifactGenerationOutboxTable,
     artifactRequestChangeSetTable,
     artifactRequestTable,
     artifactRequestTypeTable,
@@ -9,10 +8,11 @@ import {
     repository,
 } from "../../../db/schema.js";
 import type { ArtifactRequest, ArtifactRequestScope, ChangeSetRole } from "../../../domain/types.js";
+import { UpstreamProviderError } from "../../common/errors.js";
 import { parseOrThrow } from "../../common/validation.js";
 import { inngest } from "../inngest/client.js";
 import { artifactGenerationRequestedEventSchema } from "../inngest/eventSchemas.js";
-import { artifactGenerationOutboxService } from "./ArtifactGenerationOutboxService.js";
+import { artifactGenerationRetryService, type ArtifactGenerationRetryService } from "./ArtifactGenerationRetryService.js";
 import { activityMapRepository, type ActivityMapReader } from "./activity/ActivityMapRepository.js";
 import { globalAiBudget, type AiBudgetGuard } from "../usage/GlobalAiBudget.js";
 import { artifactIntentResolver, type ArtifactIntentInterpreter } from "./intent/ArtifactIntentResolver.js";
@@ -42,6 +42,20 @@ export async function allChangeSetsBelongTo(repositoryId: string, changeSetIds: 
         .from(changeSetTable)
         .where(and(eq(changeSetTable.repositoryId, repositoryId), inArray(changeSetTable.id, unique)));
     return owned.length === unique.length;
+}
+
+/** If the event can't be sent, nothing will ever draft the request, so it must not stay pending. */
+export async function sendOrFail(
+    artifactRequestId: string,
+    send: () => Promise<unknown>,
+    requests: Pick<ArtifactGenerationRetryService, "failForGood"> = artifactGenerationRetryService,
+): Promise<void> {
+    try {
+        await send();
+    } catch (error) {
+        await requests.failForGood(artifactRequestId);
+        throw new UpstreamProviderError("Inngest", undefined, { cause: error });
+    }
 }
 
 export async function createArtifactRequest(
@@ -116,31 +130,20 @@ export async function createArtifactRequest(
             })),
         );
 
-        const [outbox] = await tx
-            .insert(artifactGenerationOutboxTable)
-            .values({
-                artifactRequestId: request.id,
-                correlationId: dependencies.correlationId,
-            })
-            .returning({ id: artifactGenerationOutboxTable.id });
-
-        if (!outbox) throw new Error("Artifact generation outbox insert did not return a row");
-        return { request, outboxId: outbox.id };
+        return request;
     });
 
-    await inngest.send({
+    await sendOrFail(createdRequest.id, () => inngest.send({
         name: "artifact/generation.requested",
         data: parseOrThrow(artifactGenerationRequestedEventSchema, {
-            artifactRequestId: createdRequest.request.id,
+            artifactRequestId: createdRequest.id,
             ...(dependencies.correlationId ? { correlationId: dependencies.correlationId } : {}),
         }),
-    });
-
-    await artifactGenerationOutboxService.markDelivered([createdRequest.outboxId]);
+    }));
 
     return {
         kind: "created",
-        request: createdRequest.request,
+        request: createdRequest,
         artifactTypes: input.artifactTypes,
         scope: intent.scope,
         targetChangeSetIds: targetChangeSets.map(item => item.changeSet.id),

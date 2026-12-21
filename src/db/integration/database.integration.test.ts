@@ -6,11 +6,10 @@ import { authenticateSession, createSession } from "../../app/modules/auth/githu
 import { userHasRepositoryAccess } from "../../app/modules/auth/repositoryAuthorization.js";
 import { persistChangeSet } from "../../app/modules/changeset/persist.js";
 import { selectArtifactCandidate } from "../../app/modules/artifact-request/ArtifactCandidateService.js";
-import { ArtifactGenerationOutboxService } from "../../app/modules/artifact-request/ArtifactGenerationOutboxService.js";
 import { ArtifactGenerationRetryService } from "../../app/modules/artifact-request/ArtifactGenerationRetryService.js";
 import { handleArtifactGenerationFailure } from "../../app/modules/inngest/functions/artifactGeneration.js";
 import { AiUsageRepository } from "../../app/modules/usage/AiUsageRepository.js";
-import { aiRunTable, artifactGenerationOutboxTable, artifactRequestTable, artifactTable, authSessionTable } from "../schema.js";
+import { aiRunTable, artifactRequestTable, artifactTable, authSessionTable } from "../schema.js";
 import { createTestDatabase } from "../testDatabase.js";
 import { IntegrationFixture } from "./fixtures.js";
 
@@ -91,24 +90,51 @@ describe("isolated PostgreSQL integration", () => {
         assert.equal(artifacts.length, 1);
     });
 
-    it("persists outbox attempts and delivery state", async t => {
+    it("expires every open request past its time and leaves the rest alone", async t => {
         const fixture = new IntegrationFixture(database);
         t.after(() => fixture.cleanup());
         const repositoryId = await fixture.createRepository();
-        const requestId = await fixture.createRequest(repositoryId, "PENDING");
-        const [event] = await database.insert(artifactGenerationOutboxTable).values({ artifactRequestId: requestId }).returning();
-        assert.ok(event);
-        const outbox = new ArtifactGenerationOutboxService(database);
+        const old = { createdAt: new Date(Date.now() - 11 * 60_000) };
+        const expired = [
+            await fixture.createRequest(repositoryId, "PENDING", old),
+            await fixture.createRequest(repositoryId, "GENERATING", old),
+            await fixture.createRequest(repositoryId, "FAILED", old),
+        ];
+        const completed = await fixture.createRequest(repositoryId, "COMPLETED", old);
+        const recent = await fixture.createRequest(repositoryId, "PENDING");
 
-        assert.ok((await outbox.pending(100_000)).some(row => row.id === event.id));
-        await outbox.recordAttempt([event.id]);
-        await outbox.markDelivered([event.id]);
+        const retries = new ArtifactGenerationRetryService(database);
+        assert.ok(await retries.expireStale() >= 3);
 
-        assert.equal((await outbox.pending(100_000)).some(row => row.id === event.id), false);
-        const [persisted] = await database.select().from(artifactGenerationOutboxTable)
-            .where(eq(artifactGenerationOutboxTable.id, event.id));
-        assert.equal(persisted?.attempts, 1);
-        assert.ok(persisted?.deliveredAt);
+        const rows = await database.select().from(artifactRequestTable).where(eq(artifactRequestTable.repositoryId, repositoryId));
+        const find = (id: string) => rows.find(row => row.id === id);
+        for (const id of expired) {
+            assert.equal(find(id)?.status, "FAILED");
+            assert.ok(find(id)?.generationRetryExhaustedAt);
+        }
+        assert.equal(find(completed)?.status, "COMPLETED");
+        assert.equal(find(recent)?.status, "PENDING");
+    });
+
+    it("ends an expired request instead of requeueing it, and never reopens a completed one", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const repositoryId = await fixture.createRepository();
+        const expired = await fixture.createRequest(repositoryId, "FAILED", { createdAt: new Date(Date.now() - 11 * 60_000) });
+        const completed = await fixture.createRequest(repositoryId, "COMPLETED");
+        const unsent = await fixture.createRequest(repositoryId, "PENDING");
+
+        const retries = new ArtifactGenerationRetryService(database);
+        assert.deepEqual(await retries.requeue([expired]), []);
+        await retries.failForGood(completed);
+        await retries.failForGood(unsent);
+
+        const rows = await database.select().from(artifactRequestTable).where(eq(artifactRequestTable.repositoryId, repositoryId));
+        const find = (id: string) => rows.find(row => row.id === id);
+        assert.ok(find(expired)?.generationRetryExhaustedAt);
+        assert.equal(find(completed)?.status, "COMPLETED");
+        assert.equal(find(unsent)?.status, "FAILED");
+        assert.ok(find(unsent)?.generationRetryExhaustedAt);
     });
 
     it("onFailure requeues a FAILED request, backs off, and re-fires generation with a retry event ID", async t => {

@@ -2,9 +2,13 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "../../../db/index.js";
 import { artifactCandidateTable, artifactRequestTable } from "../../../db/schema.js";
 import type { ArtifactCandidate, ArtifactRequestStatus, ArtifactType, GeneratedArtifactCandidates } from "../../../domain/types.js";
+import { artifactGenerationRetryService } from "../artifact-request/ArtifactGenerationRetryService.js";
+import { expiresAt } from "../artifact-request/requestExpiry.js";
 import { ConflictError, DomainValidationError, NotFoundError } from "../../common/errors.js";
 
 export interface ArtifactGenerationPersistence {
+    expiresAt(artifactRequestId: string): Promise<Date>;
+    markExpired(artifactRequestId: string): Promise<void>;
     markGenerating(artifactRequestId: string): Promise<ArtifactRequestStatus>;
     markCompleted(artifactRequestId: string): Promise<void>;
     markFailed(artifactRequestId: string): Promise<void>;
@@ -14,6 +18,17 @@ export interface ArtifactGenerationPersistence {
 }
 
 export class ArtifactGenerationPersistenceService implements ArtifactGenerationPersistence {
+    async expiresAt(artifactRequestId: string): Promise<Date> {
+        const [request] = await db.select({ createdAt: artifactRequestTable.createdAt })
+            .from(artifactRequestTable).where(eq(artifactRequestTable.id, artifactRequestId));
+        if (!request) throw new NotFoundError("ArtifactRequest not found");
+        return expiresAt(request.createdAt);
+    }
+
+    markExpired(artifactRequestId: string): Promise<void> {
+        return artifactGenerationRetryService.failForGood(artifactRequestId);
+    }
+
     async markGenerating(artifactRequestId: string): Promise<ArtifactRequestStatus> {
         const [updated] = await db.update(artifactRequestTable)
             .set({ status: "GENERATING", updatedAt: new Date() })

@@ -93,6 +93,7 @@ export class CandidateValidator {
         candidate: GenerationCandidateInput;
         evidence: ArtifactEvidenceItem[];
         trace?: ArtifactGenerationTrace;
+        signal?: AbortSignal | undefined;
     }): Promise<ArtifactCandidateEvidence[]> {
         const references = this.checkRules(input);
         const evidence = sanitizeEvidenceForModel(input.evidence);
@@ -118,6 +119,7 @@ export class CandidateValidator {
             }),
             maxOutputTokens: 500,
             schema: evaluationSchema,
+            signal: input.signal,
             telemetry: {
                 ...(input.trace ?? {}),
                 operation: "evaluation",

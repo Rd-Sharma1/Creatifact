@@ -11,6 +11,7 @@ import {
     user_repository,
 } from "../../../db/schema.js";
 import { ARTIFACT_TYPES, type ArtifactRequestScope, type ArtifactRequestStatus, type ArtifactType } from "../../../domain/types.js";
+import { effectiveStatus } from "./requestExpiry.js";
 import { willRetryGeneration } from "./ArtifactGenerationRetryService.js";
 import { momentHeadline, type ActivityCommit } from "../repository/activity/RepositoryActivityService.js";
 
@@ -74,7 +75,6 @@ export async function listArtifactRequestHistory(
             scope: artifactRequestTable.scope,
             status: artifactRequestTable.status,
             generationRetryExhaustedAt: artifactRequestTable.generationRetryExhaustedAt,
-            updatedAt: artifactRequestTable.updatedAt,
             createdAt: artifactRequestTable.createdAt,
             createdAtKey: sql<string>`${artifactRequestTable.createdAt}::text`,
         })
@@ -130,7 +130,7 @@ export async function listArtifactRequestHistory(
             repository: { id: row.repositoryId, owner: row.owner, name: row.name },
             scope: row.scope,
             artifactTypes: typesFor(requestedTypes, row.id),
-            status: row.status,
+            status: effectiveStatus(row),
             willRetry: willRetryGeneration(row),
             approvedTypes: typesFor(approved, row.id),
             headline: headlines.get(row.id) ?? null,

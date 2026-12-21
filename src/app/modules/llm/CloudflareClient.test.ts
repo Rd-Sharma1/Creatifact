@@ -105,6 +105,20 @@ describe("CloudflareClient", () => {
             error instanceof LlmProviderError && error.diagnosticCode === "REQUEST_TIMEOUT" && error.providerStatus === undefined);
     });
 
+    it("stops a running call, and starts no new one, once the caller's signal is aborted", async () => {
+        const controller = new AbortController();
+        const hanging = new CloudflareClient(settings, (_url, init) => new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }), 60_000, { record: async () => {} });
+        const running = assert.rejects(hanging.completeJson({ ...prompt, signal: controller.signal }), LlmProviderError);
+        controller.abort();
+        await running;
+
+        const { client, calls } = makeClient(() => reply(JSON.stringify(answer)));
+        await assert.rejects(client.completeJson({ ...prompt, signal: controller.signal }), LlmProviderError);
+        assert.equal(calls.length, 0);
+    });
+
     it("names the missing variables without calling Cloudflare", async () => {
         const { client, calls } = makeClient(() => reply("{}"), { apiToken: undefined, generationModel: undefined });
         await assert.rejects(client.completeJson(prompt), error => {

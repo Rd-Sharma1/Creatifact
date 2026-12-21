@@ -13,9 +13,9 @@ export class ArtifactGenerationService {
         return this.contextService.build(artifactRequestId);
     }
 
-    async generateType(context: ArtifactGenerationContext, type: ArtifactType, trace?: ArtifactGenerationTrace): Promise<GeneratedArtifactCandidates> {
+    async generateType(context: ArtifactGenerationContext, type: ArtifactType, trace?: ArtifactGenerationTrace, signal?: AbortSignal): Promise<GeneratedArtifactCandidates> {
         const generator = this.generatorRegistry.resolve(type);
-        const result = await generator.generate(context, trace);
+        const result = await generator.generate(context, trace, signal);
         if (result.type !== type || result.candidates.length < 1 || result.candidates.length > 2) {
             throw new DomainValidationError("INVALID_GENERATOR_RESULT", "Artifact generator returned an invalid result");
         }

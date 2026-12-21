@@ -25,6 +25,17 @@ const context: ArtifactGenerationContext = {
 class MemoryGenerationPersistence implements ArtifactGenerationPersistence {
     status: ArtifactRequestStatus = "PENDING";
     readonly candidates = new Map<ArtifactType, ArtifactCandidate[]>();
+    deadline = new Date(Date.now() + 60_000);
+    expired = false;
+
+    async expiresAt(): Promise<Date> {
+        return this.deadline;
+    }
+
+    async markExpired(): Promise<void> {
+        this.expired = true;
+        if (this.status !== "COMPLETED") this.status = "FAILED";
+    }
 
     async markGenerating(_artifactRequestId?: string): Promise<ArtifactRequestStatus> {
         if (this.status === "PENDING") this.status = "GENERATING";
@@ -192,6 +203,32 @@ describe("ArtifactGenerationWorkflowService", () => {
         assert.equal(calls.get("X_POST"), 1);
         assert.equal(calls.get("LINKEDIN_POST"), 2);
         assert.equal(persistence.status, "COMPLETED");
+    });
+
+    it("expires an old request without drafting it or asking Inngest to retry", async () => {
+        for (const status of ["PENDING", "GENERATING", "FAILED"] as const) {
+            const persistence = new MemoryGenerationPersistence();
+            persistence.status = status;
+            persistence.deadline = new Date(Date.now() - 1);
+            const { workflow, calls } = makeWorkflow(persistence, async () => oneCandidate("unused"));
+            assert.deepEqual(await workflow.run(requestId), []);
+            assert.equal(calls.size, 0);
+            assert.equal(persistence.status, "FAILED");
+        }
+    });
+
+    it("drops a draft that finishes after the request expired, and starts no more", async () => {
+        const persistence = new MemoryGenerationPersistence();
+        persistence.deadline = new Date(Date.now() + 30);
+        const { workflow, calls } = makeWorkflow(persistence, async () => {
+            await new Promise(resolve => setTimeout(resolve, 80));
+            return oneCandidate("too late");
+        });
+        assert.deepEqual(await workflow.run(requestId), []);
+        assert.deepEqual([...calls], [["X_POST", 1]]);
+        assert.equal(persistence.candidates.size, 0);
+        assert.equal(persistence.expired, true);
+        assert.equal(persistence.status, "FAILED");
     });
 
     it("marks the request FAILED only from the terminal failure handler", async () => {

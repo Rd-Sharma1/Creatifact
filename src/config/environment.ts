@@ -11,9 +11,13 @@ const boundedCount = (fallback: number, max: number) =>
 // One request runs at most (1 + GENERATION_STEP_RETRIES) x (1 + GENERATION_MAX_REQUEUES) times.
 const generationRetrySchema = z.object({
     GENERATION_STEP_RETRIES: boundedCount(1, 5),
-    GENERATION_MAX_REQUEUES: boundedCount(2, 5),
+    GENERATION_MAX_REQUEUES: boundedCount(1, 5),
     // Extra generations for a platform whose drafts were all rejected; 0 turns this off.
     GENERATION_FRESH_ATTEMPTS: boundedCount(1, 5),
+});
+
+const requestExpirySchema = z.object({
+    ARTIFACT_REQUEST_TTL_MINUTES: z.preprocess(value => (value === "" ? undefined : value), z.coerce.number().int().min(1).max(1_440).default(10)),
 });
 
 const llmSettingsSchema = z.object({
@@ -28,6 +32,7 @@ const llmSettingsSchema = z.object({
 export const environmentSchema = z.object({
     ...generationRetrySchema.shape,
     ...llmSettingsSchema.shape,
+    ...requestExpirySchema.shape,
     PORT: z.coerce.number().int().min(1).max(65_535).default(8080),
     DATABASE_URL: optionalString(postgresUrlSchema),
     TEST_DATABASE_URL: optionalString(postgresUrlSchema),
@@ -68,6 +73,10 @@ export function readGenerationRetryLimits(input: NodeJS.ProcessEnv = process.env
         maxRequeues: limits.GENERATION_MAX_REQUEUES,
         freshAttempts: limits.GENERATION_FRESH_ATTEMPTS,
     };
+}
+
+export function readRequestTtlMs(input: NodeJS.ProcessEnv = process.env): number {
+    return parseEnvironment(requestExpirySchema, input).ARTIFACT_REQUEST_TTL_MINUTES * 60_000;
 }
 
 export function readLlmSettings(input: NodeJS.ProcessEnv = process.env) {
