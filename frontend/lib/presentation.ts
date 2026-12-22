@@ -86,13 +86,27 @@ export function resumeTime(resumesAt: string, now: Date, timeZone: string): stri
     return `${at.toLocaleDateString("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short" })}, ${time}`;
 }
 
-/** What creating a request says when the server can't start one: paused, or out of order on our side. Null for anything else. */
+/** What reaching a draft limit says (wording approved 2026-12-22). Without a reset time it doesn't guess one. */
+function limitMessage(limit: unknown, resetsAt: string | null, now: Date, timeZone: string): string | null {
+    if (limit === "DAILY") return `You’ve used today’s drafts.${resetsAt ? ` Your next one is free at ${resumeTime(resetsAt, now, timeZone)}.` : ""}`;
+    if (limit === "MONTHLY") {
+        const date = resetsAt && new Date(resetsAt).toLocaleDateString("en-GB", { timeZone, day: "numeric", month: "short" });
+        return `You’ve used this month’s free drafts.${date ? ` More on ${date}.` : ""}`;
+    }
+    if (limit === "CONCURRENT") return "One draft at a time. We’ll finish this one first.";
+    return null;
+}
+
+/** What creating a request says when the server won't start one: paused, a draft limit, or out of order on our side. Null for anything else. */
 export function startFailure(error: { status: number; code: string; details: Record<string, unknown> }, now: Date, timeZone: string): string | null {
     if (error.code === "GENERATION_PAUSED") {
         const resumesAt = typeof error.details.resumesAt === "string" ? error.details.resumesAt : null;
         return resumesAt
             ? `We’ve reached today’s drafting capacity. Try again after ${resumeTime(resumesAt, now, timeZone)}.`
             : "Drafting is paused right now. Please try again later.";
+    }
+    if (error.code === "USAGE_LIMIT_REACHED") {
+        return limitMessage(error.details.limit, typeof error.details.resetsAt === "string" ? error.details.resetsAt : null, now, timeZone);
     }
     if (error.code === "UPSTREAM_PROVIDER_ERROR" || error.status >= 500) return failureMessage("INTERNAL");
     return null;

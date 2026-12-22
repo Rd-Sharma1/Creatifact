@@ -5,7 +5,7 @@ import type { ActivityMoment, ActivitySummary, ArtifactCandidate, ArtifactReques
 import { addDays, browserTimeZone, localDate, mondayOf } from "@/lib/presentation";
 
 export type Dataset = string;
-export const composeStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["empty", "Empty"], ["huge", "200 pushes"], ["none", "No repos"], ["error", "Error"], ["paused", "Paused till"], ["off", "Switched off"], ["queue", "Queue down"]] as const;
+export const composeStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["empty", "Empty"], ["huge", "200 pushes"], ["none", "No repos"], ["error", "Error"], ["paused", "Paused till"], ["off", "Switched off"], ["queue", "Queue down"], ["daily", "Daily limit"], ["monthly", "Monthly limit"], ["concurrent", "One at a time"]] as const;
 export const requestStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["drafting", "Drafting"], ["retrying", "Trying again"], ["partial", "Half failed"], ["failed", "AI down"], ["rejected", "Rejected"], ["internal", "Our fault"], ["oldapi", "Old API"], ["signed", "Signed"], ["error", "Error"]] as const;
 
 const uuid = (group: number, n: number) => `${String(group).padStart(8, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -25,8 +25,9 @@ const worstNames: Array<[string, string]> = [
 ];
 const worstRepos: AuthorizedRepository[] = [...worstNames, ...Array.from({ length: 42 }, (_, i): [string, string] => ["jo", `experiment-${String(i + 1).padStart(2, "0")}`])]
     .map(([owner, name], i) => ({ id: uuid(2, i), githubRepoId: String(100 + i), owner, name }));
-// The pause and queue states start from demo data, so only the message under test is unusual.
-const isPlain = (data: Dataset) => ["demo", "paused", "off", "queue"].includes(data);
+// States where starting a draft is refused. They start from demo data, so only the message under test is unusual.
+const refusals = ["paused", "off", "queue", "daily", "monthly", "concurrent"];
+const isPlain = (data: Dataset) => data === "demo" || refusals.includes(data);
 const repos = (data: Dataset) => data === "none" ? [] : isPlain(data) ? demoRepos : data === "one" ? demoRepos.slice(0, 1) : worstRepos;
 const user = (data: Dataset): CurrentUser => ({ id: "u", githubName: isPlain(data) ? "mayachen" : data === "one" ? "j" : "bartholomew-fitzgerald-northwind-indust" });
 
@@ -143,14 +144,18 @@ export function answer(data: Dataset, method: string, url: URL): Response {
     if (method === "GET" && path === "/api/artifact-requests") return json({ items: recent(data), nextCursor: null });
     if (data === "error") return fail(500, "INTERNAL_ERROR", "An unexpected error occurred");
     const activityOf = path.match(/^\/api\/repositories\/([^/]+)\/activity$/);
-    if (activityOf) return json(activity(data === "drafting" || data === "retrying" || data === "partial" || data === "failed" || data === "rejected" || data === "internal" || data === "oldapi" || data === "signed" ? "worst" : ["paused", "off", "queue"].includes(data) ? "demo" : data, activityOf[1]!, url.searchParams));
+    if (activityOf) return json(activity(data === "drafting" || data === "retrying" || data === "partial" || data === "failed" || data === "rejected" || data === "internal" || data === "oldapi" || data === "signed" ? "worst" : refusals.includes(data) ? "demo" : data, activityOf[1]!, url.searchParams));
     const requestOf = path.match(/^\/api\/artifact-requests\/([^/]+)$/);
     if (method === "GET" && requestOf) return json(request(data, requestOf[1]!));
-    // Starting a draft while drafting is paused, switched off, or the queue can't be reached.
+    // Starting a draft while drafting is paused or switched off, the queue can't be reached, or a draft limit is used up.
     if (method === "POST" && path === "/api/artifact-requests") {
         if (data === "paused") return json({ error: { code: "GENERATION_PAUSED", message: "Drafting is paused right now. Please try again later.", details: { resumesAt: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1)).toISOString() } }, requestId: null }, 503);
         if (data === "off") return json({ error: { code: "GENERATION_PAUSED", message: "Drafting is paused right now. Please try again later.", details: { resumesAt: null } }, requestId: null }, 503);
         if (data === "queue") return fail(502, "UPSTREAM_PROVIDER_ERROR", "An upstream service could not complete the request");
+        const limit = (resetsInMinutes: number) => json({ error: { code: "USAGE_LIMIT_REACHED", message: "You've reached your draft limit for now.", details: { limit: data.toUpperCase(), resetsAt: ago(-resetsInMinutes) } }, requestId: null }, 429);
+        if (data === "daily") return limit(60 * 19);
+        if (data === "monthly") return limit(60 * 24 * 14);
+        if (data === "concurrent") return limit(9);
     }
     // Writes always fail here, which also shows each page's error state.
     return fail(422, "CANDIDATE_REJECTED", "Candidate evidence reference is not present in the supplied ChangeSet evidence");

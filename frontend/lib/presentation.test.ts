@@ -232,6 +232,24 @@ describe("when drafting can't go on", () => {
         assert.equal(paused(null), "Drafting is paused right now. Please try again later.");
     });
 
+    it("says which draft limit was reached and when it lifts, in the user's own time", () => {
+        const now = new Date("2026-12-22T15:00:00Z");
+        const limited = (limit: string, resetsAt: string | null, timeZone = "Asia/Kolkata") => startFailure({ status: 429, code: "USAGE_LIMIT_REACHED", details: { limit, resetsAt } }, now, timeZone);
+        assert.equal(limited("DAILY", "2026-12-22T17:10:00Z"), "You’ve used today’s drafts. Your next one is free at 22:40.");
+        assert.equal(limited("DAILY", "2026-12-23T04:00:00Z"), "You’ve used today’s drafts. Your next one is free at Wed 23 Dec, 09:30.");
+        assert.equal(limited("MONTHLY", "2027-01-04T20:00:00Z"), "You’ve used this month’s free drafts. More on 5 Jan.");
+        assert.equal(limited("MONTHLY", "2027-01-04T20:00:00Z", "America/New_York"), "You’ve used this month’s free drafts. More on 4 Jan.");
+        assert.equal(limited("CONCURRENT", "2026-12-22T15:10:00Z"), "One draft at a time. We’ll finish this one first.");
+    });
+
+    it("keeps to the first sentence when the limit has no reset time, and to the API's words for a limit it doesn't know", () => {
+        const limited = (limit: string) => startFailure({ status: 429, code: "USAGE_LIMIT_REACHED", details: { limit, resetsAt: null } }, new Date(), "UTC");
+        assert.equal(limited("DAILY"), "You’ve used today’s drafts.");
+        assert.equal(limited("MONTHLY"), "You’ve used this month’s free drafts.");
+        assert.equal(limited("CONCURRENT"), "One draft at a time. We’ll finish this one first.");
+        assert.equal(limited("WEEKLY"), null);
+    });
+
     it("treats a queue we can't reach like any other fault of ours, and leaves the rest alone", () => {
         const now = new Date();
         assert.match(startFailure({ status: 502, code: "UPSTREAM_PROVIDER_ERROR", details: {} }, now, "UTC")!, /^Something went wrong on our side/);
