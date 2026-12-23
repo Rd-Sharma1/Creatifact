@@ -13,17 +13,21 @@ import {
     AuthenticationRequiredError,
     apiUrl,
     createArtifactRequest,
+    getActivitySummary,
     getArtifactRequest,
+    getRepositories,
     getRepositoryActivity,
     type ActivityMoment,
+    type ActivitySummary,
     type ArtifactType,
     type AuthorizedRepository,
     type CurrentUser,
     type RepositoryActivity,
 } from "@/lib/api";
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
-import { browserTimeZone, dayLabel, dayName, defaultRepositoryId, formatCount, localDate, lookupWindow, mondayOf, PRIVACY_LINE, retrySelection, startFailure, momentCount, week, weekSpan, type WeekChoice } from "@/lib/presentation";
-import { IMPORT_POLL_MS, IMPORTING_LINE, importWindowEnd, rememberInstall } from "@/lib/recentImport";
+import { browserTimeZone, dayLabel, dayName, formatCount, localDate, lookupWindow, mondayOf, PRIVACY_LINE, retrySelection, startFailure, momentCount, week, weekSpan, type WeekChoice } from "@/lib/presentation";
+import { openingFor, openingRange } from "@/lib/opening";
+import { IMPORT_POLL_MS, IMPORTING_LINE, importWindowEnd, notYetLine, rememberInstall } from "@/lib/recentImport";
 import { AppShell } from "@/components/desk/AppShell";
 import { Subtle, Swap } from "@/components/desk/motion";
 import "./compose.css";
@@ -35,10 +39,22 @@ type Picked = { moment: ActivityMoment; date: string };
 const TARGET_CAP = 12;
 /** A busy day shows this many pushes until asked for the rest. */
 const DAY_CAP = 8;
+/** Opening on the right week is worth a short wait, not a stalled page. */
+const OPENING_WAIT_MS = 3_000;
+/** Coming back to the tab looks again at most this often. */
+const RETURN_CHECK_MS = 10_000;
 const REMEMBERED_REPOSITORY = "creatifact:repository";
 
 function rememberedRepository(): string | null {
     try { return window.localStorage.getItem(REMEMBERED_REPOSITORY); } catch { return null; }
+}
+
+/** Where there is work, across both weeks. Null when it can't be told in time; the page then opens as it always did. */
+function workSummary(today: string, timeZone: string): Promise<ActivitySummary | null> {
+    return Promise.race([
+        getActivitySummary({ ...openingRange(today), timeZone }).catch(() => null),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), OPENING_WAIT_MS)),
+    ]);
 }
 
 function Ico({ icon, size = 16 }: { icon: typeof Cancel01Icon; size?: number }) {
@@ -60,6 +76,10 @@ export default function ComposePage() {
     const [attempt, setAttempt] = useState(0);
     /** While set, the user has only just connected their repositories and an empty week may simply not be read yet. */
     const [importEnds, setImportEnds] = useState<number | null>(null);
+    /** Connected minutes ago, so an empty week is never called "nothing pushed": the import may be slow or have failed. */
+    const [justConnected, setJustConnected] = useState(false);
+    /** Once the user has chosen a repository, a week or some work, the page never moves them. */
+    const touched = useRef(false);
     const [openDays, setOpenDays] = useState<Set<string>>(new Set());
     const [picked, setPicked] = useState<Map<string, Picked>>(new Map());
     const [formats, setFormats] = useState<ArtifactType[]>(["X_POST"]);
@@ -70,11 +90,19 @@ export default function ComposePage() {
         setState("loading");
         setError(null);
         try {
-            const workspace = await initializeWorkspace();
+            const [workspace, summary] = await Promise.all([initializeWorkspace(), workSummary(today, timeZone)]);
             setUser(workspace.user);
             setRepositories(workspace.repositories);
-            setRepositoryId(current => current || defaultRepositoryId(workspace.repositories, rememberedRepository()));
-            try { setImportEnds(importWindowEnd(window.sessionStorage, workspace.user.id, workspace.repositories.length > 0, Date.now())); } catch { /* storage unavailable: show the week as it is */ }
+            // "Try again" brings its own repository and week.
+            if (new URLSearchParams(window.location.search).has("retry")) touched.current = true;
+            const opening = openingFor(workspace.repositories, summary, { rememberedId: rememberedRepository() }, today, timeZone);
+            setRepositoryId(shownNow => shownNow || opening.repositoryId);
+            if (!touched.current) setChoice(opening.week);
+            try {
+                const ends = importWindowEnd(window.sessionStorage, workspace.user.id, workspace.repositories.length > 0, Date.now());
+                setJustConnected(ends !== null);
+                setImportEnds(ends !== null && ends > Date.now() ? ends : null);
+            } catch { /* storage unavailable: show the week as it is */ }
             setState("ready");
         } catch (reason) {
             if (reason instanceof AuthenticationRequiredError || (reason instanceof ApiClientError && reason.status === 401)) {
@@ -84,7 +112,7 @@ export default function ComposePage() {
             setError(reason instanceof Error ? reason.message : "The workspace could not be loaded.");
             setState("error");
         }
-    }, [router]);
+    }, [router, today, timeZone]);
 
     useEffect(() => { void loadWorkspace(); }, [loadWorkspace]);
 
@@ -147,15 +175,50 @@ export default function ComposePage() {
 
     const current = activity?.key === key ? activity : null;
 
+    const empty = current !== null && !current.error && !current.data?.totals.moments;
+
+    // Look again at the shown week. If it is empty and the user hasn't chosen anything, go where the work is.
+    const lookAgain = useCallback((among: AuthorizedRepository[] = repositories) => {
+        setAttempt(value => value + 1);
+        if (!empty || touched.current) return;
+        void workSummary(today, timeZone).then(summary => {
+            if (!summary || touched.current) return;
+            const opening = openingFor(among, summary, { rememberedId: rememberedRepository(), shownId: repositoryId }, today, timeZone);
+            setRepositoryId(opening.repositoryId);
+            setChoice(opening.week);
+        });
+    }, [empty, repositories, repositoryId, today, timeZone]);
+
+    // Back in the tab with nothing to show: work may have been pushed, or repositories added on GitHub, in the meantime.
+    const lastReturn = useRef(0);
+    useEffect(() => {
+        if (state !== "ready" || (repositories.length > 0 && !empty)) return;
+        const onReturn = () => {
+            if (document.visibilityState !== "visible" || Date.now() - lastReturn.current < RETURN_CHECK_MS) return;
+            lastReturn.current = Date.now();
+            void getRepositories().then(({ repositories: latest }) => latest, () => repositories).then(latest => {
+                if (!repositoryId) { if (latest.length) void loadWorkspace(); return; }
+                // The repository on screen stays in the list, even if access to it was just taken away.
+                const changed = latest.map(item => item.id).join() !== repositories.map(item => item.id).join();
+                const usable = changed && latest.some(item => item.id === repositoryId) ? latest : repositories;
+                if (usable !== repositories) setRepositories(usable);
+                lookAgain(usable);
+            });
+        };
+        window.addEventListener("focus", onReturn);
+        document.addEventListener("visibilitychange", onReturn);
+        return () => { window.removeEventListener("focus", onReturn); document.removeEventListener("visibilitychange", onReturn); };
+    }, [state, empty, repositories, repositoryId, lookAgain, loadWorkspace]);
+
     // Just connected: look again a few seconds after each answer, so work shows up as it is read. The last look is at
     // the end of the window; after it, the week is shown as it is. Days arrive one by one, so finding some doesn't stop it.
     useEffect(() => {
         if (importEnds === null || !current) return;
         const left = importEnds - Date.now();
         if (left <= 0) { setImportEnds(null); return; }
-        const timer = setTimeout(() => setAttempt(value => value + 1), Math.min(IMPORT_POLL_MS, left));
+        const timer = setTimeout(() => lookAgain(), Math.min(IMPORT_POLL_MS, left));
         return () => clearTimeout(timer);
-    }, [importEnds, current]);
+    }, [importEnds, current, lookAgain]);
     const byDate = useMemo(() => new Map((current?.data?.days ?? []).map(day => [day.date, day.moments])), [current]);
     const hasWork = (current?.data?.totals.moments ?? 0) > 0;
     const importing = importEnds !== null && !hasWork && !current?.error;
@@ -199,6 +262,7 @@ export default function ComposePage() {
         if (card) flying.current.set(id, card.getBoundingClientRect());
     }
     function toggle(moment: ActivityMoment, date: string) {
+        touched.current = true;
         setError(null);
         if (!picked.has(moment.changeSetId)) launch(moment.changeSetId);
         setPicked(currentPicks => {
@@ -209,6 +273,7 @@ export default function ComposePage() {
         });
     }
     function pickDay(date: string, allOn: boolean) {
+        touched.current = true;
         setError(null);
         const work = (byDate.get(date) ?? []).filter(item => !item.routine);
         if (!allOn) for (const item of work) if (!picked.has(item.changeSetId)) launch(item.changeSetId);
@@ -222,6 +287,7 @@ export default function ComposePage() {
         });
     }
     function startWithThisWeek() {
+        touched.current = true;
         setError(null);
         for (const item of thisWeekWork) if (!picked.has(item.moment.changeSetId)) launch(item.moment.changeSetId);
         setPicked(currentPicks => {
@@ -231,11 +297,13 @@ export default function ComposePage() {
         });
     }
     function switchWeek(next: WeekChoice) {
+        touched.current = true;
         if (next === choice) return;
         setDirection(next === "THIS_WEEK" ? 1 : -1);
         setChoice(next);
     }
     function chooseRepository(id: string) {
+        touched.current = true;
         if (id === repositoryId) return;
         setRepositoryId(id);
         setPicked(new Map());
@@ -273,7 +341,7 @@ export default function ComposePage() {
     }
 
     return (
-        <AppShell user={user} repositories={repositories} current="compose" selectedRepositoryId={repositoryId} onSelectRepository={chooseRepository} refreshKey={importEnds === null ? undefined : attempt}
+        <AppShell user={user} repositories={repositories} current="compose" selectedRepositoryId={repositoryId} onSelectRepository={chooseRepository} refreshKey={attempt}
             crumbs={<b>Compose</b>} end={repository ? <span className="dk-mono">{repository.owner}/{repository.name}</span> : undefined}>
             {state === "loading" && <p className="dk-loading" role="status">Opening your workspace…</p>}
 
@@ -342,8 +410,8 @@ export default function ComposePage() {
                                         <b>{label.weekday}</b><span>{label.short}</span>
                                         {work.length > 1 && <button type="button" className="bd-col-all m-press" onClick={() => pickDay(date, allOn)}>{allOn ? "None" : "All"}</button>}
                                     </header>
-                                    {/* A day without work may still be unread while the import can be running. */}
-                                    {current?.data && importEnds === null && !future && moments.length === 0 && <p className="bd-none">Nothing pushed</p>}
+                                    {/* Just connected: a day without work may simply not have been read. */}
+                                    {current?.data && !justConnected && !future && moments.length === 0 && <p className="bd-none">Nothing pushed</p>}
                                     {visible.map(item => {
                                         const on = picked.has(item.changeSetId);
                                         return (
@@ -361,7 +429,9 @@ export default function ComposePage() {
                             );
                         })}
                     </div>}
-                    {current?.data && !hasWork && !importing && <p className="bd-quiet">Nothing was pushed to {repository.name} {choice === "THIS_WEEK" ? "this week" : "last week"}.</p>}
+                    {current?.data && !hasWork && !importing && <p className="bd-quiet">{justConnected
+                        ? notYetLine(choice === "THIS_WEEK" ? "this week" : "last week")
+                        : `Nothing was pushed to ${repository.name} ${choice === "THIS_WEEK" ? "this week" : "last week"}.`}</p>}
                     {current?.data?.truncated && <p className="bd-quiet">This week has more than Creatifact can show at once; the newest are here.</p>}
 
                     <form className="bd-bar" onSubmit={submit} aria-label="New request">
