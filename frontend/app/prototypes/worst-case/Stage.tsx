@@ -2,7 +2,8 @@
 
 // Renders a real page with its API calls answered by a chosen dataset. The choice lives in ?data= so a reload keeps it.
 import { useEffect, useState, type ReactNode } from "react";
-import { answer, type Dataset } from "./fixtures";
+import { rememberInstall } from "@/lib/recentImport";
+import { answer, justConnected, type Dataset } from "./fixtures";
 
 const track = { position: "fixed", bottom: 12, left: "50%", zIndex: 1000, display: "flex", maxWidth: "calc(100vw - 16px)", overflowX: "auto", padding: 3, borderRadius: 999, background: "#dcdcdc", transform: "translateX(-50%)", font: "12px system-ui, sans-serif" } as const;
 
@@ -16,6 +17,8 @@ export function Stage({ states, children }: { states: ReadonlyArray<readonly [st
             const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
             return url.pathname.startsWith("/api/") ? answer(chosen, (init?.method ?? "GET").toUpperCase(), url) : real(input, init);
         };
+        if (justConnected(chosen)) rememberInstall(window.sessionStorage, "u", Date.now());
+        else window.sessionStorage.removeItem("creatifact:installing");
         setData(chosen);
         return () => { window.fetch = real; };
     }, [states]);

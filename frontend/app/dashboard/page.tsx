@@ -23,6 +23,7 @@ import {
 } from "@/lib/api";
 import { initializeWorkspace } from "@/lib/workspaceInitialization";
 import { browserTimeZone, dayLabel, dayName, defaultRepositoryId, formatCount, localDate, lookupWindow, mondayOf, PRIVACY_LINE, retrySelection, startFailure, momentCount, week, weekSpan, type WeekChoice } from "@/lib/presentation";
+import { IMPORT_POLL_MS, IMPORTING_LINE, importWindowEnd, rememberInstall } from "@/lib/recentImport";
 import { AppShell } from "@/components/desk/AppShell";
 import { Subtle, Swap } from "@/components/desk/motion";
 import "./compose.css";
@@ -57,6 +58,8 @@ export default function ComposePage() {
     const [direction, setDirection] = useState<1 | -1>(1);
     const [activity, setActivity] = useState<{ key: string; data: RepositoryActivity | null; error: string | null } | null>(null);
     const [attempt, setAttempt] = useState(0);
+    /** While set, the user has only just connected their repositories and an empty week may simply not be read yet. */
+    const [importEnds, setImportEnds] = useState<number | null>(null);
     const [openDays, setOpenDays] = useState<Set<string>>(new Set());
     const [picked, setPicked] = useState<Map<string, Picked>>(new Map());
     const [formats, setFormats] = useState<ArtifactType[]>(["X_POST"]);
@@ -71,6 +74,7 @@ export default function ComposePage() {
             setUser(workspace.user);
             setRepositories(workspace.repositories);
             setRepositoryId(current => current || defaultRepositoryId(workspace.repositories, rememberedRepository()));
+            try { setImportEnds(importWindowEnd(window.sessionStorage, workspace.user.id, workspace.repositories.length > 0, Date.now())); } catch { /* storage unavailable: show the week as it is */ }
             setState("ready");
         } catch (reason) {
             if (reason instanceof AuthenticationRequiredError || (reason instanceof ApiClientError && reason.status === 401)) {
@@ -133,14 +137,28 @@ export default function ComposePage() {
             .catch(reason => {
                 if (!active) return;
                 if (reason instanceof AuthenticationRequiredError) { router.replace("/"); return; }
-                setActivity({ key, data: null, error: reason instanceof Error ? reason.message : "This week could not be loaded." });
+                // A failed re-check keeps the week that is already on screen.
+                setActivity(shownNow => shownNow?.key === key && shownNow.data
+                    ? { ...shownNow }
+                    : { key, data: null, error: reason instanceof Error ? reason.message : "This week could not be loaded." });
             });
         return () => { active = false; };
     }, [key, repositoryId, shown.from, shown.to, timeZone, router, attempt]);
 
     const current = activity?.key === key ? activity : null;
+
+    // Just connected: look again a few seconds after each answer, so work shows up as it is read. The last look is at
+    // the end of the window; after it, the week is shown as it is. Days arrive one by one, so finding some doesn't stop it.
+    useEffect(() => {
+        if (importEnds === null || !current) return;
+        const left = importEnds - Date.now();
+        if (left <= 0) { setImportEnds(null); return; }
+        const timer = setTimeout(() => setAttempt(value => value + 1), Math.min(IMPORT_POLL_MS, left));
+        return () => clearTimeout(timer);
+    }, [importEnds, current]);
     const byDate = useMemo(() => new Map((current?.data?.days ?? []).map(day => [day.date, day.moments])), [current]);
     const hasWork = (current?.data?.totals.moments ?? 0) > 0;
+    const importing = importEnds !== null && !hasWork && !current?.error;
     const repository = repositories.find(item => item.id === repositoryId);
     const chosen = [...picked.values()];
     const thisWeekWork = choice === "THIS_WEEK" && current?.data
@@ -255,7 +273,7 @@ export default function ComposePage() {
     }
 
     return (
-        <AppShell user={user} repositories={repositories} current="compose" selectedRepositoryId={repositoryId} onSelectRepository={chooseRepository}
+        <AppShell user={user} repositories={repositories} current="compose" selectedRepositoryId={repositoryId} onSelectRepository={chooseRepository} refreshKey={importEnds === null ? undefined : attempt}
             crumbs={<b>Compose</b>} end={repository ? <span className="dk-mono">{repository.owner}/{repository.name}</span> : undefined}>
             {state === "loading" && <p className="dk-loading" role="status">Opening your workspace…</p>}
 
@@ -273,7 +291,8 @@ export default function ComposePage() {
                     <p className="dk-kicker">One step left</p>
                     <h1 className="dk-h2">Connect the history you want to write from.</h1>
                     <p className="dk-standfirst">Install the Creatifact GitHub App on your account or an organization. The repositories you allow will appear in the sidebar.</p>
-                    <form action={apiUrl("/api/auth/github/install")} method="post" style={{ marginTop: 24 }}>
+                    <form action={apiUrl("/api/auth/github/install")} method="post" style={{ marginTop: 24 }}
+                        onSubmit={() => { try { rememberInstall(window.sessionStorage, user.id, Date.now()); } catch { /* the week will simply start empty */ } }}>
                         <button type="submit" className="dk-btn dk-btn-primary dk-btn-lg m-press">Install the GitHub App</button>
                     </form>
                 </section>
@@ -284,7 +303,9 @@ export default function ComposePage() {
                     <header className="bd-head">
                         <div>
                             <h1 className="bd-title">What did you ship?</h1>
-                            <p className="bd-lede">Tap the work you want in the post. It collects below.</p>
+                            <p className="bd-lede" role="status">{importing
+                                ? <span className="m-shimmer" data-text={IMPORTING_LINE}>{IMPORTING_LINE}</span>
+                                : "Tap the work you want in the post. It collects below."}</p>
                         </div>
                         <div className="bd-weeks" role="tablist" aria-label="Week">
                             <span className="bd-weeks-pill" data-at={choice === "THIS_WEEK" ? 1 : 0} aria-hidden="true" />
@@ -321,7 +342,8 @@ export default function ComposePage() {
                                         <b>{label.weekday}</b><span>{label.short}</span>
                                         {work.length > 1 && <button type="button" className="bd-col-all m-press" onClick={() => pickDay(date, allOn)}>{allOn ? "None" : "All"}</button>}
                                     </header>
-                                    {current?.data && !future && moments.length === 0 && <p className="bd-none">Nothing pushed</p>}
+                                    {/* A day without work may still be unread while the import can be running. */}
+                                    {current?.data && importEnds === null && !future && moments.length === 0 && <p className="bd-none">Nothing pushed</p>}
                                     {visible.map(item => {
                                         const on = picked.has(item.changeSetId);
                                         return (
@@ -339,7 +361,7 @@ export default function ComposePage() {
                             );
                         })}
                     </div>}
-                    {current?.data && !hasWork && <p className="bd-quiet">Nothing was pushed to {repository.name} {choice === "THIS_WEEK" ? "this week" : "last week"}.</p>}
+                    {current?.data && !hasWork && !importing && <p className="bd-quiet">Nothing was pushed to {repository.name} {choice === "THIS_WEEK" ? "this week" : "last week"}.</p>}
                     {current?.data?.truncated && <p className="bd-quiet">This week has more than Creatifact can show at once; the newest are here.</p>}
 
                     <form className="bd-bar" onSubmit={submit} aria-label="New request">
