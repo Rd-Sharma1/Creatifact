@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { IMPORT_WINDOW_MS, importWindowEnd, rememberInstall } from "./recentImport.js";
+import { IMPORT_WINDOW_MS, importWindowEnd, notYetLine, rememberInstall } from "./recentImport.js";
 
 const minute = 60_000;
 function store() {
@@ -23,8 +23,10 @@ describe("whether recent work may still be on its way in", () => {
         const end = importWindowEnd(tab, "u", true, 3 * minute);
         assert.equal(end, 3 * minute + IMPORT_WINDOW_MS);
         assert.equal(importWindowEnd(tab, "u", true, 4 * minute), end);
-        assert.equal(importWindowEnd(tab, "u", true, end!), null);
-        assert.equal(importWindowEnd(tab, "u", true, end! + 1), null);
+        // Past the window they still count as just connected, until 15 minutes after coming back.
+        assert.equal(importWindowEnd(tab, "u", true, end! + minute), end);
+        assert.equal(importWindowEnd(tab, "u", true, 18 * minute), null);
+        assert.equal(importWindowEnd(tab, "u", true, 5 * minute), null);
     });
 
     it("waits while there are no repositories, as after going back without installing", () => {
@@ -42,6 +44,10 @@ describe("whether recent work may still be on its way in", () => {
         rememberInstall(shared, "u", 0);
         assert.equal(importWindowEnd(shared, "someone-else", true, minute), null);
         assert.equal(importWindowEnd(shared, "u", true, minute), null);
+    });
+
+    it("never says nothing was pushed when it can't know", () => {
+        assert.equal(notYetLine("this week"), "No work from this week yet. If you just connected this repository, check back in a few minutes.");
     });
 
     it("ignores a value it can't read", () => {

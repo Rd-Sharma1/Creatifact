@@ -5,7 +5,7 @@ import type { ActivityMoment, ActivitySummary, ArtifactCandidate, ArtifactReques
 import { addDays, browserTimeZone, localDate, mondayOf } from "@/lib/presentation";
 
 export type Dataset = string;
-export const composeStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["empty", "Empty"], ["huge", "200 pushes"], ["none", "No repos"], ["error", "Error"], ["paused", "Paused till"], ["off", "Switched off"], ["queue", "Queue down"], ["daily", "Daily limit"], ["monthly", "Monthly limit"], ["concurrent", "One at a time"], ["importing", "Just connected"], ["importing-quiet", "Connected, no work"]] as const;
+export const composeStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["empty", "Empty"], ["huge", "200 pushes"], ["none", "No repos"], ["error", "Error"], ["paused", "Paused till"], ["off", "Switched off"], ["queue", "Queue down"], ["daily", "Daily limit"], ["monthly", "Monthly limit"], ["concurrent", "One at a time"], ["importing", "Just connected"], ["elsewhere", "Work elsewhere"], ["importing-quiet", "Connected, no work"], ["lastweek", "Only last week"]] as const;
 export const requestStates = [["demo", "Demo data"], ["worst", "Worst case"], ["one", "One"], ["drafting", "Drafting"], ["retrying", "Trying again"], ["partial", "Half failed"], ["failed", "AI down"], ["rejected", "Rejected"], ["internal", "Our fault"], ["oldapi", "Old API"], ["signed", "Signed"], ["error", "Error"]] as const;
 
 const uuid = (group: number, n: number) => `${String(group).padStart(8, "0")}-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -27,11 +27,11 @@ const worstRepos: AuthorizedRepository[] = [...worstNames, ...Array.from({ lengt
     .map(([owner, name], i) => ({ id: uuid(2, i), githubRepoId: String(100 + i), owner, name }));
 // States where starting a draft is refused. They start from demo data, so only the message under test is unusual.
 const refusals = ["paused", "off", "queue", "daily", "monthly", "concurrent"];
-// Someone who has just installed the app. Their work comes in newest day first, or there turns out to be none.
-export const justConnected = (data: Dataset) => data === "importing" || data === "importing-quiet";
+// Someone who has just installed the app. Their work comes in newest day first, only in their second repository, or not at all.
+export const justConnected = (data: Dataset) => ["importing", "elsewhere", "importing-quiet"].includes(data);
 const openedAt = Date.now();
 const imported = (date: string) => Date.now() - openedAt > 8_000 + 3_000 * Math.max(0, (Date.parse(today()) - Date.parse(date)) / 86_400_000);
-const isPlain = (data: Dataset) => data === "demo" || refusals.includes(data) || justConnected(data);
+const isPlain = (data: Dataset) => data === "demo" || refusals.includes(data) || justConnected(data) || data === "lastweek";
 const repos = (data: Dataset) => data === "none" ? [] : isPlain(data) ? demoRepos : data === "one" ? demoRepos.slice(0, 1) : worstRepos;
 const user = (data: Dataset): CurrentUser => ({ id: "u", githubName: isPlain(data) ? "mayachen" : data === "one" ? "j" : "bartholomew-fitzgerald-northwind-indust" });
 
@@ -55,7 +55,7 @@ const moment = (seed: Seed, date: string, n: number): ActivityMoment => ({
 });
 function seedsFor(data: Dataset, date: string): Seed[] {
     const weekday = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
-    if (data === "empty" || data === "importing-quiet" || (data === "importing" && !imported(date))) return [];
+    if (data === "empty" || data === "importing-quiet" || ((data === "importing" || data === "elsewhere") && !imported(date)) || (data === "lastweek" && date >= mondayOf(today()))) return [];
     if (data === "one") return weekday === 0 ? [{ headline: "fix", commits: 1, add: 1, del: 0 }] : [];
     if (isPlain(data)) return weekday === 0 ? [demoSeeds[0]!, demoSeeds[3]!] : weekday === 1 ? [demoSeeds[1]!] : weekday === 2 ? [demoSeeds[2]!] : [];
     if (data === "huge") return Array.from({ length: weekday < 3 ? 66 : 0 }, (_, i) => worstSeeds[i % worstSeeds.length]!);
@@ -65,12 +65,19 @@ function seedsFor(data: Dataset, date: string): Seed[] {
 function activity(data: Dataset, repositoryId: string, query: URLSearchParams): RepositoryActivity {
     const from = query.get("from")!, to = query.get("to")!;
     const days: RepositoryActivity["days"] = [];
-    for (let date = from; date <= to; date = addDays(date, 1)) days.push({ date, moments: seedsFor(data, date).map((seed, n) => moment(seed, date, n)) });
+    for (let date = from; date <= to; date = addDays(date, 1)) days.push({ date, moments: (data === "elsewhere" && repositoryId !== demoRepos[1]!.id ? [] : seedsFor(data, date)).map((seed, n) => moment(seed, date, n)) });
     const all = days.flatMap(day => day.moments);
     const sum = (pick: (item: ActivityMoment) => number) => all.reduce((total, item) => total + pick(item), 0);
     return { repository: repos(data).find(item => item.id === repositoryId) ?? demoRepos[0]!, range: { from, to, timeZone: browserTimeZone() }, totals: { moments: all.length, commits: sum(m => m.commitCount), additions: sum(m => m.additions), deletions: sum(m => m.deletions) }, truncated: data === "huge", days };
 }
-const summary = (data: Dataset): ActivitySummary => ({ range: { from: today(), to: today(), timeZone: browserTimeZone() }, repositories: repos(data).map((item, i) => ({ id: item.id, moments: 1, commits: justConnected(data) && (data === "importing-quiet" || !imported(today())) ? 0 : isPlain(data) ? [22, 6, 0][i] ?? 0 : data === "one" ? 1 : data === "empty" ? 0 : [12_843, 1, 310, 0][i] ?? 0, lastActivityAt: null })) });
+function summary(data: Dataset, query: URLSearchParams): ActivitySummary {
+    const commits = isPlain(data) ? [22, 6, 0] : data === "one" ? [1] : data === "empty" ? [] : [12_843, 1, 310];
+    return { range: { from: today(), to: today(), timeZone: browserTimeZone() }, repositories: repos(data).map((item, i) => {
+        const worked = activity(data, item.id, query);
+        const quiet = (justConnected(data) || data === "lastweek") && worked.days.every(day => !day.moments.length);
+        return { id: item.id, moments: worked.totals.moments, commits: quiet ? 0 : commits[i] ?? 0, lastActivityAt: worked.days.findLast(day => day.moments.length)?.moments[0]!.lastCommitAt ?? null };
+    }) };
+}
 
 /* ---------- Recent ---------- */
 function recent(data: Dataset): ArtifactRequestHistoryItem[] {
@@ -144,7 +151,7 @@ export function answer(data: Dataset, method: string, url: URL): Response {
     const path = url.pathname;
     if (path === "/api/auth/me") return json(user(data));
     if (path === "/api/repositories") return json({ repositories: repos(data) });
-    if (path === "/api/repositories/activity-summary") return json(summary(data));
+    if (path === "/api/repositories/activity-summary") return json(summary(data, url.searchParams));
     if (method === "GET" && path === "/api/artifact-requests") return json({ items: recent(data), nextCursor: null });
     if (data === "error") return fail(500, "INTERNAL_ERROR", "An unexpected error occurred");
     const activityOf = path.match(/^\/api\/repositories\/([^/]+)\/activity$/);
