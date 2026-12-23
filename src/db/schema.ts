@@ -112,9 +112,14 @@ export const changeSetTable = pgTable(
         basehead: varchar("basehead", { length: 100 }).notNull(),
         changes: jsonb("changes").$type<ChangeSetChange[]>().notNull(),
         commits: jsonb("commits").$type<ChangeSetCommit[]>().notNull(),
+        // When the work happened, not when it was stored: imported history is stored days later.
+        occurredAt: timestamp("occurred_at").defaultNow().notNull(),
         createdAt: timestamp("created_at").defaultNow().notNull(),
     },
-    table => [unique("change_sets_repository_id_basehead_unique").on(table.repositoryId, table.basehead)],
+    table => [
+        unique("change_sets_repository_id_basehead_unique").on(table.repositoryId, table.basehead),
+        index("change_sets_repository_id_occurred_at_idx").on(table.repositoryId, table.occurredAt),
+    ],
 );
 
 export const artifactRequestTable = pgTable("artifact_requests", {

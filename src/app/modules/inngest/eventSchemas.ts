@@ -21,6 +21,9 @@ export const artifactGenerationCancelledEventSchema = z.object({
 });
 export const changeSetCreatedEventSchema = z.object({ changeSetId: z.uuid() });
 
+export const historyImportRequestedEventSchema = z.object({ installationId: githubIdSchema, repositoryId: z.uuid() });
+
+export type HistoryImportRequestedEvent = z.infer<typeof historyImportRequestedEventSchema>;
 export type GithubPushReceivedEvent = z.infer<typeof githubPushReceivedEventSchema>;
 export type ArtifactGenerationRequestedEvent = z.infer<typeof artifactGenerationRequestedEventSchema>;
 export type ArtifactGenerationCancelledEvent = z.infer<typeof artifactGenerationCancelledEventSchema>;

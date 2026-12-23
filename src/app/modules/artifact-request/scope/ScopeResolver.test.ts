@@ -15,6 +15,7 @@ function changeSet(id: string, createdAt: Date, owner = repositoryId): ChangeSet
         basehead: "base-sha...head-sha",
         commits: [],
         changes: [],
+        occurredAt: createdAt,
         createdAt,
     };
 }
@@ -31,19 +32,19 @@ const history = [
 ];
 
 class MemoryScopeStore implements ChangeSetScopeStore {
-    async findCreatedBetween(id: string, bounds: ScopeDateBounds): Promise<ChangeSet[]> {
+    async findOccurredBetween(id: string, bounds: ScopeDateBounds): Promise<ChangeSet[]> {
         return history.filter(
             item =>
                 item.repositoryId === id &&
-                item.createdAt >= bounds.fromInclusive &&
-                item.createdAt < bounds.toExclusive,
+                item.occurredAt >= bounds.fromInclusive &&
+                item.occurredAt < bounds.toExclusive,
         );
     }
 
     async findLatest(id: string): Promise<ChangeSet | undefined> {
         return history
             .filter(item => item.repositoryId === id)
-            .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))[0];
+            .sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime() || right.id.localeCompare(left.id))[0];
     }
 
     async findByIds(id: string, ids: string[]): Promise<ChangeSet[]> {

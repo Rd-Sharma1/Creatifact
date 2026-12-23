@@ -68,7 +68,7 @@ export function sanitizeActivityForModel(activity: ActivityMapEntry[]): Array<{
     deletions: number;
 }> {
     return activity.map(entry => ({
-        createdAt: entry.createdAt,
+        createdAt: entry.occurredAt,
         files: entry.files.flatMap(file => {
             const safe = sanitizeModelText(file.filename);
             return safe.unsafe ? [] : [{ ...file, filename: safe.text }];

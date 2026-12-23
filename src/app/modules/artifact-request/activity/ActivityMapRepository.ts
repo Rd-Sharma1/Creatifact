@@ -6,7 +6,7 @@ const ACTIVITY_MAP_LIMIT = 200;
 
 type ActivityMapRow = {
     id: string;
-    created_at: Date | string;
+    occurred_at: Date | string;
     repository_id: string;
     owner: string;
     name: string;
@@ -23,7 +23,7 @@ export class ActivityMapRepository implements ActivityMapReader {
         const result = await db.execute<ActivityMapRow>(sql`
             select
                 cs.id,
-                cs.created_at,
+                cs.occurred_at,
                 r.id as repository_id,
                 r.owner,
                 r.name,
@@ -43,7 +43,7 @@ export class ActivityMapRepository implements ActivityMapReader {
             from change_sets cs
             inner join repository r on r.id = cs.repository_id
             where cs.repository_id = ${repositoryId}::uuid
-            order by cs.created_at desc, cs.id desc
+            order by cs.occurred_at desc, cs.id desc
             limit ${ACTIVITY_MAP_LIMIT}
         `);
 
@@ -51,7 +51,7 @@ export class ActivityMapRepository implements ActivityMapReader {
             const files = row.files ?? [];
             return {
                 id: row.id,
-                createdAt: new Date(row.created_at),
+                occurredAt: new Date(row.occurred_at),
                 repository: { id: row.repository_id, owner: row.owner, name: row.name },
                 files,
                 commitMessages: (row.commit_messages ?? []).filter((message): message is string => typeof message === "string"),

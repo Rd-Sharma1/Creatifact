@@ -5,6 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import { zonedDayBounds } from "../../app/common/timeZone.js";
 import { listArtifactRequestHistory, decodeHistoryCursor } from "../../app/modules/artifact-request/ArtifactRequestHistoryService.js";
 import { getArtifactRequestDetails } from "../../app/modules/artifact-request/ArtifactCandidateService.js";
+import { HistoryImportService } from "../../app/modules/repository/history/HistoryImportService.js";
 import { UsageLimitReachedError, UserUsageLimits } from "../../app/modules/usage/UserUsageLimits.js";
 import { allChangeSetsBelongTo, createArtifactRequest } from "../../app/modules/artifact-request/service.js";
 import { RepositoryActivityReader } from "../../app/modules/repository/activity/RepositoryActivityReader.js";
@@ -39,16 +40,16 @@ describe("Desk activity endpoints (PostgreSQL)", () => {
         t.after(() => fixture.cleanup());
         const repositoryId = await fixture.createRepository();
         const lateUtc = await fixture.createChangeSet(repositoryId, `${randomUUID()}...a`, {
-            createdAt: new Date("2026-03-02T20:00:00Z"),
+            occurredAt: new Date("2026-03-02T20:00:00Z"),
             commits: [commit("Older work", "2026-03-02T19:00:00Z"), commit("Renew sessions\n\nbody", "2026-03-02T19:30:00Z")],
             changes: [change("src/session.ts", 3, 1), change("package-lock.json", 10, 0)],
         });
         const midday = await fixture.createChangeSet(repositoryId, `${randomUUID()}...b`, {
-            createdAt: new Date("2026-03-03T10:00:00Z"),
+            occurredAt: new Date("2026-03-03T10:00:00Z"),
             commits: [commit("Bump lockfile", "2026-03-03T09:59:00Z")],
             changes: [change("package-lock.json", 4, 4)],
         });
-        await fixture.createChangeSet(repositoryId, `${randomUUID()}...c`, { createdAt: new Date("2026-03-10T10:00:00Z") });
+        await fixture.createChangeSet(repositoryId, `${randomUUID()}...c`, { occurredAt: new Date("2026-03-10T10:00:00Z") });
 
         const reader = new RepositoryActivityReader(database);
         const range = { from: "2026-03-02", to: "2026-03-03", timeZone: "Asia/Kolkata" };
@@ -56,7 +57,7 @@ describe("Desk activity endpoints (PostgreSQL)", () => {
 
         assert.deepEqual(rows.map(row => row.id), [midday, lateUtc]);
         const late = rows[1]!;
-        assert.deepEqual(late.createdAt, new Date("2026-03-02T20:00:00Z"));
+        assert.deepEqual(late.occurredAt, new Date("2026-03-02T20:00:00Z"));
         assert.deepEqual(late.filenames, ["src/session.ts", "package-lock.json"]);
         assert.equal(late.additions, 13);
         assert.equal(late.deletions, 1);
@@ -86,15 +87,15 @@ describe("Desk activity endpoints (PostgreSQL)", () => {
         await fixture.grantRepository(userId, active);
         await fixture.grantRepository(userId, quiet);
         await fixture.createChangeSet(active, `${randomUUID()}...a`, {
-            createdAt: new Date("2026-03-02T08:00:00Z"),
+            occurredAt: new Date("2026-03-02T08:00:00Z"),
             commits: [commit("One", "2026-03-02T08:00:00Z"), commit("Two", "2026-03-02T08:00:00Z")],
         });
         await fixture.createChangeSet(active, `${randomUUID()}...b`, {
-            createdAt: new Date("2026-03-03T08:00:00Z"),
+            occurredAt: new Date("2026-03-03T08:00:00Z"),
             commits: [commit("Three", "2026-03-03T08:00:00Z")],
         });
-        await fixture.createChangeSet(active, `${randomUUID()}...c`, { createdAt: new Date("2026-04-01T08:00:00Z") });
-        await fixture.createChangeSet(hidden, `${randomUUID()}...d`, { createdAt: new Date("2026-03-02T08:00:00Z") });
+        await fixture.createChangeSet(active, `${randomUUID()}...c`, { occurredAt: new Date("2026-04-01T08:00:00Z") });
+        await fixture.createChangeSet(hidden, `${randomUUID()}...d`, { occurredAt: new Date("2026-03-02T08:00:00Z") });
 
         const summary = await new RepositoryActivityReader(database).summary(userId, zonedDayBounds("2026-03-01", "2026-03-31", "UTC"));
 
@@ -155,15 +156,15 @@ describe("Desk activity endpoints (PostgreSQL)", () => {
         const requestId = await fixture.createRequest(repositoryId, "COMPLETED", { artifactTypes: ["LINKEDIN_POST", "X_POST"] });
         const bare = await fixture.createRequest(repositoryId, "PENDING", { createdAt: new Date("2000-01-01T00:00:00Z") });
         const olderTarget = await fixture.createChangeSet(repositoryId, `${randomUUID()}...a`, {
-            createdAt: new Date("2026-03-01T08:00:00Z"),
+            occurredAt: new Date("2026-03-01T08:00:00Z"),
             commits: [commit("Older target", "2026-03-01T08:00:00Z")],
         });
         const newerTarget = await fixture.createChangeSet(repositoryId, `${randomUUID()}...b`, {
-            createdAt: new Date("2026-03-02T08:00:00Z"),
+            occurredAt: new Date("2026-03-02T08:00:00Z"),
             commits: [commit("Replace fixed-window limiter", "2026-03-02T08:00:00Z")],
         });
         const supporting = await fixture.createChangeSet(repositoryId, `${randomUUID()}...c`, {
-            createdAt: new Date("2026-03-05T08:00:00Z"),
+            occurredAt: new Date("2026-03-05T08:00:00Z"),
             commits: [commit("Supporting only", "2026-03-05T08:00:00Z")],
         });
         await fixture.linkChangeSet(requestId, olderTarget);
@@ -264,6 +265,49 @@ describe("Desk activity endpoints (PostgreSQL)", () => {
         assert.deepEqual(sent, created.map(item => item.request.id));
         const [row] = await database.select().from(artifactRequestTable).where(eq(artifactRequestTable.id, created[0]!.request.id));
         assert.equal(row?.userId, userId);
+    });
+
+    it("imports a connected repository's recent days once, dated by when the work happened", async t => {
+        const fixture = new IntegrationFixture(database);
+        t.after(() => fixture.cleanup());
+        const userId = await fixture.createUser();
+        const repositoryId = await fixture.createRepository();
+        const installationId = await fixture.connectRepository(userId, repositoryId);
+        // c3 was pushed after installing and is already stored.
+        fixture.trackChangeSet(await fixture.createChangeSet(repositoryId, "c2...c3", { commits: [{ ...commit("Pushed", "2026-12-16T09:00:00Z"), sha: "c3" }] }));
+
+        const compared: string[] = [];
+        const service = new HistoryImportService(database, {
+            listDefaultBranchCommits: async () => [
+                { sha: "c3", parents: ["c2"], committedAt: "2026-12-16T09:00:00Z" },
+                { sha: "c2", parents: ["c1"], committedAt: "2026-12-15T18:00:00Z" },
+                { sha: "c1", parents: ["c0"], committedAt: "2026-12-15T09:00:00Z" },
+            ],
+            retrieveChangeset: async ({ base, head, basehead }) => {
+                compared.push(basehead);
+                return {
+                    base, head, basehead, changes: [change("src/a.ts", 1, 0)], newestCommitAt: null,
+                    commits: [{ ...commit("One", "2026-12-15T09:00:00Z"), sha: "c1" }, { ...commit("Two", "2026-12-15T18:00:00Z"), sha: "c2" }],
+                };
+            },
+        }, 14);
+        const target = { installationId, repositoryId };
+        const connectedAt = new Date("2026-12-16T12:00:00Z");
+
+        for (const day of await service.plan(target, connectedAt)) {
+            const id = await service.importDay(target, day);
+            assert.ok(id);
+            fixture.trackChangeSet(id);
+            assert.equal(await service.importDay(target, day), id, "a repeated step stores nothing new");
+        }
+        assert.deepEqual([...new Set(compared)], ["c0...c2"]);
+        assert.deepEqual(await service.plan(target, connectedAt), [], "a second import finds nothing to do");
+
+        const rows = await new RepositoryActivityReader(database).changeSets(repositoryId, zonedDayBounds("2026-12-15", "2026-12-15", "UTC"));
+        assert.deepEqual(rows.map(row => row.occurredAt), [new Date("2026-12-15T18:00:00Z")]);
+
+        // Another installation's id does not reach this repository.
+        assert.deepEqual(await service.plan({ installationId: installationId + 1, repositoryId }, connectedAt), []);
     });
 
     it("accepts selected ChangeSets only when every id belongs to the repository", async t => {

@@ -11,7 +11,7 @@ describe("EvidenceBuilder", () => {
                 changeSet: {
                     id: "support", repositoryId: "repo", base: "b", head: "s", basehead: "b...s",
                     commits: [{ sha: "s", message: "Older related auth work", author: { name: null, username: null }, timestamp: null, url: "" }],
-                    changes: [], createdAt: new Date("2026-10-01T00:00:00Z"),
+                    changes: [], occurredAt: new Date("2026-10-01T00:00:00Z"), createdAt: new Date("2026-10-01T00:00:00Z"),
                 },
             },
             {
@@ -20,7 +20,7 @@ describe("EvidenceBuilder", () => {
                     id: "target", repositoryId: "repo", base: "b", head: "t", basehead: "b...t",
                     commits: [{ sha: "t", message: "Add token validation", author: { name: null, username: null }, timestamp: null, url: "" }],
                     changes: [{ filename: "src/auth.ts", previousFilename: null, status: "modified", additions: 1, deletions: 0, changes: 1, patch: "x".repeat(30_000) }],
-                    createdAt: new Date("2026-10-12T00:00:00Z"),
+                    occurredAt: new Date("2026-10-12T00:00:00Z"), createdAt: new Date("2026-10-12T00:00:00Z"),
                 },
             },
         ];
@@ -45,7 +45,7 @@ describe("EvidenceBuilder", () => {
                     filename: "src/token.ts", previousFilename: null, status: "modified", additions: 1, deletions: 0, changes: 1,
                     patch: "@@ -1 +1 @@\n-const token = oldValue;\n+const token = validateToken(input);\n+const key = 'ghp_abcdefghijklmnopqrstuvwxyz1234567890';",
                 }],
-                createdAt: new Date("2026-10-12T00:00:00Z"),
+                occurredAt: new Date("2026-10-12T00:00:00Z"), createdAt: new Date("2026-10-12T00:00:00Z"),
             },
         }]);
         const evidence = result[0]!;

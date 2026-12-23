@@ -17,7 +17,7 @@ class DrizzleFullChangeSetReader implements FullChangeSetReader {
         if (ids.length === 0) return [];
         return db.select().from(changeSetTable)
             .where(inArray(changeSetTable.id, ids))
-            .orderBy(asc(changeSetTable.createdAt), asc(changeSetTable.id));
+            .orderBy(asc(changeSetTable.occurredAt), asc(changeSetTable.id));
     }
 }
 
@@ -66,7 +66,7 @@ export class WorkHistoryRetriever implements WorkHistoryRetrieverContract {
                 const rightEntry = scopeEntries.get(right.id);
                 const scoreDiff = (rightEntry ? scoreActivity(rightEntry, input.focusTerms, new Set()) : 0) -
                     (leftEntry ? scoreActivity(leftEntry, input.focusTerms, new Set()) : 0);
-                return scoreDiff || right.createdAt.getTime() - left.createdAt.getTime() || left.id.localeCompare(right.id);
+                return scoreDiff || right.occurredAt.getTime() - left.occurredAt.getTime() || left.id.localeCompare(right.id);
             })
             .slice(0, MAX_TARGET_CHANGESETS);
 
@@ -77,7 +77,7 @@ export class WorkHistoryRetriever implements WorkHistoryRetrieverContract {
             .filter(entry => !selectedTargetIdsSet.has(entry.id))
             .map(entry => ({ entry, score: scoreActivity(entry, input.focusTerms, targetPaths) }))
             .filter(item => item.score > 0)
-            .sort((left, right) => right.score - left.score || right.entry.createdAt.getTime() - left.entry.createdAt.getTime())
+            .sort((left, right) => right.score - left.score || right.entry.occurredAt.getTime() - left.entry.occurredAt.getTime())
             .slice(0, MAX_SUPPORTING_CHANGESETS)
             .map(item => item.entry.id);
 
@@ -86,7 +86,7 @@ export class WorkHistoryRetriever implements WorkHistoryRetrieverContract {
         return [
             ...selectedTargets.map(changeSet => ({ role: "TARGET" as const, changeSet })),
             ...supportingChangeSets.map(changeSet => ({ role: "SUPPORTING" as const, changeSet })),
-        ].sort((left, right) => left.changeSet.createdAt.getTime() - right.changeSet.createdAt.getTime() || left.changeSet.id.localeCompare(right.changeSet.id));
+        ].sort((left, right) => left.changeSet.occurredAt.getTime() - right.changeSet.occurredAt.getTime() || left.changeSet.id.localeCompare(right.changeSet.id));
     }
 }
 

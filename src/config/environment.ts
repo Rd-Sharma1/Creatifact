@@ -16,6 +16,12 @@ const generationRetrySchema = z.object({
     GENERATION_FRESH_ATTEMPTS: boundedCount(1, 5),
 });
 
+// Work brought in when a repository is connected; 0 repositories turns the import off.
+const historyImportSchema = z.object({
+    HISTORY_IMPORT_DAYS: z.preprocess(value => (value === "" ? undefined : value), z.coerce.number().int().min(1).max(90).default(14)),
+    HISTORY_IMPORT_REPOSITORIES: boundedCount(5, 50),
+});
+
 const requestExpirySchema = z.object({
     ARTIFACT_REQUEST_TTL_MINUTES: z.preprocess(value => (value === "" ? undefined : value), z.coerce.number().int().min(1).max(1_440).default(10)),
 });
@@ -33,6 +39,7 @@ export const environmentSchema = z.object({
     ...generationRetrySchema.shape,
     ...llmSettingsSchema.shape,
     ...requestExpirySchema.shape,
+    ...historyImportSchema.shape,
     PORT: z.coerce.number().int().min(1).max(65_535).default(8080),
     DATABASE_URL: optionalString(postgresUrlSchema),
     TEST_DATABASE_URL: optionalString(postgresUrlSchema),
@@ -73,6 +80,11 @@ export function readGenerationRetryLimits(input: NodeJS.ProcessEnv = process.env
         maxRequeues: limits.GENERATION_MAX_REQUEUES,
         freshAttempts: limits.GENERATION_FRESH_ATTEMPTS,
     };
+}
+
+export function readHistoryImportSettings(input: NodeJS.ProcessEnv = process.env): { days: number; repositories: number } {
+    const parsed = parseEnvironment(historyImportSchema, input);
+    return { days: parsed.HISTORY_IMPORT_DAYS, repositories: parsed.HISTORY_IMPORT_REPOSITORIES };
 }
 
 export function readRequestTtlMs(input: NodeJS.ProcessEnv = process.env): number {

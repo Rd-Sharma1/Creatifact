@@ -70,7 +70,7 @@ class DrizzleArtifactGenerationContextReader implements ArtifactGenerationContex
             .from(artifactRequestChangeSetTable)
             .innerJoin(changeSetTable, eq(artifactRequestChangeSetTable.changeSetId, changeSetTable.id))
             .where(eq(artifactRequestChangeSetTable.artifactRequestId, artifactRequestId))
-            .orderBy(asc(changeSetTable.createdAt), asc(changeSetTable.id));
+            .orderBy(asc(changeSetTable.occurredAt), asc(changeSetTable.id));
         return rows.map(row => ({ changeSet: row.changeSet, role: row.role }));
     }
 }

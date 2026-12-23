@@ -16,14 +16,14 @@ function commit(message: string, timestamp: string | null, sha = "a81f2c7d9e0b")
     return { sha, message, timestamp };
 }
 
-function row(id: string, createdAt: string, overrides: Partial<ActivityChangeSetRow> = {}): ActivityChangeSetRow {
+function row(id: string, occurredAt: string, overrides: Partial<ActivityChangeSetRow> = {}): ActivityChangeSetRow {
     return {
         id,
-        createdAt: new Date(createdAt),
+        occurredAt: new Date(occurredAt),
         filenames: ["src/app.ts"],
         additions: 10,
         deletions: 2,
-        commits: [commit(`Work in ${id}`, createdAt)],
+        commits: [commit(`Work in ${id}`, occurredAt)],
         ...overrides,
     };
 }
