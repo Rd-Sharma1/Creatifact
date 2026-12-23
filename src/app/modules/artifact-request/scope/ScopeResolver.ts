@@ -9,12 +9,12 @@ export type ScopeDateBounds = {
     toExclusive: Date;
 };
 
-export type ScopedChangeSet = Pick<ChangeSet, "id" | "repositoryId" | "createdAt">;
+export type ScopedChangeSet = Pick<ChangeSet, "id" | "repositoryId" | "occurredAt">;
 
 const MAX_SCOPE_MATCHES = 200;
 
 export interface ChangeSetScopeStore {
-    findCreatedBetween(repositoryId: string, bounds: ScopeDateBounds): Promise<ScopedChangeSet[]>;
+    findOccurredBetween(repositoryId: string, bounds: ScopeDateBounds): Promise<ScopedChangeSet[]>;
     findLatest(repositoryId: string): Promise<ScopedChangeSet | undefined>;
     findByIds(repositoryId: string, ids: string[]): Promise<ScopedChangeSet[]>;
 }
@@ -80,27 +80,27 @@ export function getScopeDateBounds(scope: DateScope, now = new Date(), timeZone?
 }
 
 class DrizzleChangeSetScopeStore implements ChangeSetScopeStore {
-    async findCreatedBetween(repositoryId: string, bounds: ScopeDateBounds): Promise<ScopedChangeSet[]> {
+    async findOccurredBetween(repositoryId: string, bounds: ScopeDateBounds): Promise<ScopedChangeSet[]> {
         return db
-            .select({ id: changeSetTable.id, repositoryId: changeSetTable.repositoryId, createdAt: changeSetTable.createdAt })
+            .select({ id: changeSetTable.id, repositoryId: changeSetTable.repositoryId, occurredAt: changeSetTable.occurredAt })
             .from(changeSetTable)
             .where(
                 and(
                     eq(changeSetTable.repositoryId, repositoryId),
-                    gte(changeSetTable.createdAt, bounds.fromInclusive),
-                    lt(changeSetTable.createdAt, bounds.toExclusive),
+                    gte(changeSetTable.occurredAt, bounds.fromInclusive),
+                    lt(changeSetTable.occurredAt, bounds.toExclusive),
                 ),
             )
-            .orderBy(desc(changeSetTable.createdAt), desc(changeSetTable.id))
+            .orderBy(desc(changeSetTable.occurredAt), desc(changeSetTable.id))
             .limit(MAX_SCOPE_MATCHES);
     }
 
     async findLatest(repositoryId: string): Promise<ScopedChangeSet | undefined> {
         const [latest] = await db
-            .select({ id: changeSetTable.id, repositoryId: changeSetTable.repositoryId, createdAt: changeSetTable.createdAt })
+            .select({ id: changeSetTable.id, repositoryId: changeSetTable.repositoryId, occurredAt: changeSetTable.occurredAt })
             .from(changeSetTable)
             .where(eq(changeSetTable.repositoryId, repositoryId))
-            .orderBy(desc(changeSetTable.createdAt), desc(changeSetTable.id))
+            .orderBy(desc(changeSetTable.occurredAt), desc(changeSetTable.id))
             .limit(1);
         return latest;
     }
@@ -108,7 +108,7 @@ class DrizzleChangeSetScopeStore implements ChangeSetScopeStore {
     async findByIds(repositoryId: string, ids: string[]): Promise<ScopedChangeSet[]> {
         if (ids.length === 0) return [];
         return db
-            .select({ id: changeSetTable.id, repositoryId: changeSetTable.repositoryId, createdAt: changeSetTable.createdAt })
+            .select({ id: changeSetTable.id, repositoryId: changeSetTable.repositoryId, occurredAt: changeSetTable.occurredAt })
             .from(changeSetTable)
             .where(and(eq(changeSetTable.repositoryId, repositoryId), inArray(changeSetTable.id, ids)));
     }
@@ -125,9 +125,9 @@ export class ScopeResolver {
 
         const changeSets = scope.type === "CHANGE_SETS"
             ? await this.store.findByIds(repositoryId, scope.changeSetIds)
-            : await this.store.findCreatedBetween(repositoryId, getScopeDateBounds(scope, now, timeZone));
+            : await this.store.findOccurredBetween(repositoryId, getScopeDateBounds(scope, now, timeZone));
         return [...changeSets].sort(
-            (left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id),
+            (left, right) => left.occurredAt.getTime() - right.occurredAt.getTime() || left.id.localeCompare(right.id),
         );
     }
 }

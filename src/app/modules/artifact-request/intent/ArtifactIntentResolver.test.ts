@@ -6,7 +6,7 @@ import { ArtifactIntentResolver } from "./ArtifactIntentResolver.js";
 
 const activity: ActivityMapEntry[] = [{
     id: "changeset-id",
-    createdAt: new Date("2026-10-12T10:00:00.000Z"),
+    occurredAt: new Date("2026-10-12T10:00:00.000Z"),
     repository: { id: "repo-id", owner: "sample", name: "app" },
     files: [{ filename: "src/auth.ts", status: "modified", additions: 4, deletions: 1 }],
     commitMessages: ["Validate login tokens"],

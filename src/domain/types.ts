@@ -56,12 +56,18 @@ export type ChangeSet = {
     basehead: string;
     commits: ChangeSetCommit[];
     changes: ChangeSetChange[];
+    /** When the work happened: the newest commit's time. Scopes and dashboards use this. */
+    occurredAt: Date;
+    /** When Creatifact stored it. */
     createdAt: Date;
 };
 
 export type NewChangeSet = Omit<ChangeSet, "id" | "createdAt">;
 
-export type RetrievedChangeSet = Pick<ChangeSet, "base" | "head" | "basehead" | "commits" | "changes">;
+export type RetrievedChangeSet = Pick<ChangeSet, "base" | "head" | "basehead" | "commits" | "changes"> & {
+    /** ISO text, because this passes through Inngest step results as JSON. */
+    newestCommitAt: string | null;
+};
 
 export type ArtifactRequest = {
     id: string;
@@ -151,7 +157,7 @@ export type ActivityMapFile = {
 
 export type ActivityMapEntry = {
     id: string;
-    createdAt: Date;
+    occurredAt: Date;
     repository: { id: string; owner: string; name: string };
     files: ActivityMapFile[];
     commitMessages: string[];

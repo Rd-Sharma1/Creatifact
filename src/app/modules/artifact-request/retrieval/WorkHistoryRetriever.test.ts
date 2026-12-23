@@ -9,13 +9,13 @@ function changeSet(id: string, filename: string, createdAt: string): ChangeSet {
         id, repositoryId: "repo-id", base: "base", head: id, basehead: `base...${id}`,
         commits: [{ sha: id, message: `Update ${filename}`, author: { name: null, username: null }, timestamp: null, url: "" }],
         changes: [{ filename, previousFilename: null, status: "modified", additions: 1, deletions: 0, changes: 1, patch: `diff for ${filename}` }],
-        createdAt: new Date(createdAt),
+        occurredAt: new Date(createdAt), createdAt: new Date(createdAt),
     };
 }
 
 function mapEntry(item: ChangeSet): ActivityMapEntry {
     return {
-        id: item.id, createdAt: item.createdAt,
+        id: item.id, occurredAt: item.occurredAt,
         repository: { id: item.repositoryId, owner: "owner", name: "repo" },
         files: item.changes.map(file => ({ filename: file.filename, status: file.status, additions: file.additions, deletions: file.deletions })),
         commitMessages: item.commits.map(commit => commit.message), additions: 1, deletions: 0,

@@ -41,7 +41,7 @@ export type ActivityCommit = { sha: string; message: string; timestamp: string |
 /** One ChangeSet as read for the activity views: names, counts and commit messages only, never patches. */
 export type ActivityChangeSetRow = {
     id: string;
-    createdAt: Date;
+    occurredAt: Date;
     filenames: string[];
     additions: number;
     deletions: number;
@@ -103,7 +103,7 @@ export function isRoutine(filenames: string[]): boolean {
 function toMoment(row: ActivityChangeSetRow): ActivityMoment {
     const ordered = newestFirst(row.commits);
     const times = row.commits.map(commitTime).filter(time => time > 0);
-    const fallback = row.createdAt.toISOString();
+    const fallback = row.occurredAt.toISOString();
     return {
         changeSetId: row.id,
         headline: momentHeadline(row.commits),
@@ -129,12 +129,12 @@ export function buildRepositoryActivity(
     rows: ActivityChangeSetRow[],
 ): RepositoryActivity {
     const newest = [...rows]
-        .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
+        .sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime() || right.id.localeCompare(left.id));
     const kept = newest.slice(0, MAX_ACTIVITY_MOMENTS);
 
     const days = new Map<string, ActivityMoment[]>();
     for (let date = range.from; date <= range.to; date = addDays(date, 1)) days.set(date, []);
-    for (const row of [...kept].reverse()) days.get(zonedDate(row.createdAt, range.timeZone))?.push(toMoment(row));
+    for (const row of [...kept].reverse()) days.get(zonedDate(row.occurredAt, range.timeZone))?.push(toMoment(row));
 
     const moments = [...days.values()].flat();
     return {

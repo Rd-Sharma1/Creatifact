@@ -29,7 +29,7 @@ export class EvidenceBuilder {
         const evidence: ArtifactEvidenceItem[] = [];
         const ordered = [...changeSets].sort((left, right) => {
             if (left.role !== right.role) return left.role === "TARGET" ? -1 : 1;
-            return left.changeSet.createdAt.getTime() - right.changeSet.createdAt.getTime() || left.changeSet.id.localeCompare(right.changeSet.id);
+            return left.changeSet.occurredAt.getTime() - right.changeSet.occurredAt.getTime() || left.changeSet.id.localeCompare(right.changeSet.id);
         });
 
         for (const item of ordered) {

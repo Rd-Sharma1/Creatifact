@@ -13,6 +13,7 @@ export async function persistChangeSet(changeSet: NewChangeSet, database: typeof
             basehead: changeSet.basehead,
             changes: changeSet.changes,
             commits: changeSet.commits,
+            occurredAt: changeSet.occurredAt,
         })
         .onConflictDoNothing()
         .returning({

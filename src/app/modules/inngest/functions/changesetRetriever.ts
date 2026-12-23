@@ -1,5 +1,6 @@
 import { writeLog } from "../../../common/logger.js";
 import { parseOrThrow } from "../../../common/validation.js";
+import { occurredAtFrom } from "../../changeset/occurredAt.js";
 import ChangeSetService from "../../changeset/service.js";
 import GithubServices from "../../github/GithubRetrievalService.js";
 import { resolveRepository } from "../../repository/resolve.js";
@@ -54,7 +55,7 @@ export const changeSetRetriever = inngest.createFunction(
         const savedChangeSet = await step.run("persist-change-set", async () => {
             writeLog("info", "github.changeset_persistence.started", { workflowRunId: runId, repositoryId });
 
-            return ChangeSetService.persist({ ...changeSet, repositoryId });
+            return ChangeSetService.persist({ ...changeSet, repositoryId, occurredAt: occurredAtFrom(changeSet.newestCommitAt) });
         });
 
         if (!savedChangeSet) throw new Error("Persisting ChangeSet returned no row");

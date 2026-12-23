@@ -43,7 +43,7 @@ no migration, no new events.**
 GET /api/repositories/:repositoryId/activity?from=YYYY-MM-DD&to=YYYY-MM-DD&timeZone=Area/City
 ```
 
-Returns the repository's ChangeSets whose `created_at` falls in `[from, to]` (inclusive calendar
+Returns the repository's ChangeSets whose `occurred_at` (its newest commit's time) falls in `[from, to]` (inclusive calendar
 days in `timeZone`), grouped by day. Days with no activity are included with an empty list, so
 the UI can say "Nothing shipped".
 

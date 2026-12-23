@@ -10,6 +10,8 @@ import {
     artifactTable,
     authSessionTable,
     changeSetTable,
+    githubInstallationRepositoryTable,
+    githubInstallationTable,
     repository,
     user,
     user_repository,
@@ -28,6 +30,7 @@ export class IntegrationFixture {
     private readonly repositoryIds: string[] = [];
     private readonly requestIds: string[] = [];
     private readonly changeSetIds: string[] = [];
+    private readonly installationIds: string[] = [];
 
     constructor(private readonly database: TestDb) {}
 
@@ -50,6 +53,19 @@ export class IntegrationFixture {
         if (!created) throw new Error("Test repository insert returned no ID");
         this.repositoryIds.push(created.id);
         return created.id;
+    }
+
+    /** Links the repository to a new installation and returns the installation's GitHub id. */
+    async connectRepository(userId: string, repositoryId: string): Promise<number> {
+        const githubInstallationId = 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000);
+        const [created] = await this.database.insert(githubInstallationTable).values({
+            githubInstallationId: BigInt(githubInstallationId), userId,
+            accountGithubId: 1n, accountLogin: "creatifact-test", accountType: "User",
+        }).returning({ id: githubInstallationTable.id });
+        if (!created) throw new Error("Test installation insert returned no ID");
+        this.installationIds.push(created.id);
+        await this.database.insert(githubInstallationRepositoryTable).values({ installationId: created.id, repositoryId });
+        return githubInstallationId;
     }
 
     async grantRepository(userId: string, repositoryId: string): Promise<void> {
@@ -104,7 +120,7 @@ export class IntegrationFixture {
     async createChangeSet(
         repositoryId: string,
         basehead: string,
-        options: { createdAt?: Date; commits?: ChangeSetCommit[]; changes?: ChangeSetChange[] } = {},
+        options: { occurredAt?: Date; commits?: ChangeSetCommit[]; changes?: ChangeSetChange[] } = {},
     ) {
         const [created] = await this.database.insert(changeSetTable).values({
             repositoryId,
@@ -113,7 +129,7 @@ export class IntegrationFixture {
             basehead,
             changes: options.changes ?? [],
             commits: options.commits ?? [],
-            ...(options.createdAt ? { createdAt: options.createdAt } : {}),
+            ...(options.occurredAt ? { occurredAt: options.occurredAt } : {}),
         }).returning({ id: changeSetTable.id });
         if (!created) throw new Error("Test ChangeSet insert returned no ID");
         this.changeSetIds.push(created.id);
@@ -140,6 +156,10 @@ export class IntegrationFixture {
         if (this.changeSetIds.length) {
             await this.database.delete(artifactRequestChangeSetTable).where(inArray(artifactRequestChangeSetTable.changeSetId, this.changeSetIds));
             await this.database.delete(changeSetTable).where(inArray(changeSetTable.id, this.changeSetIds));
+        }
+        if (this.installationIds.length) {
+            await this.database.delete(githubInstallationRepositoryTable).where(inArray(githubInstallationRepositoryTable.installationId, this.installationIds));
+            await this.database.delete(githubInstallationTable).where(inArray(githubInstallationTable.id, this.installationIds));
         }
         if (this.repositoryIds.length) {
             await this.database.delete(user_repository).where(inArray(user_repository.repositoryId, this.repositoryIds));

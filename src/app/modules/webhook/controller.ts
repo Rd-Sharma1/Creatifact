@@ -16,11 +16,12 @@ const installationEventSchema = z.object({
     action: z.enum(["created", "deleted", "suspend", "unsuspend", "new_permissions_accepted"]),
     installation: installationSchema,
 });
-const installationRepositoriesEventSchema = z.object({
+export const installationRepositoriesEventSchema = z.object({
     action: z.enum(["added", "removed"]),
     installation: z.object({ id: githubIdSchema, app_id: githubIdSchema }),
     repositories_added: z.array(z.object({
-        id: githubIdSchema, name: z.string().min(1).max(100), owner: z.object({ login: z.string().min(1).max(100) }),
+        // GitHub sends no owner object here, only "owner/name".
+        id: githubIdSchema, name: z.string().min(1).max(100), full_name: z.string().regex(/^[^/]{1,100}\/[^/]{1,100}$/),
     })).optional(),
     repositories_removed: z.array(z.object({ id: githubIdSchema })).optional(),
 });
@@ -80,7 +81,7 @@ const handleWebhookEvent = async (req: Request, res: Response) => {
                 return;
             }
             const repositories = event.action === "added"
-                ? event.repositories_added ?? []
+                ? (event.repositories_added ?? []).map(({ id, name, full_name }) => ({ id, name, owner: { login: full_name.split("/")[0]! } }))
                 : event.repositories_removed ?? [];
             await handleInstallationWebhook({
                 action: event.action === "added" ? "repositories_added" : "repositories_removed",

@@ -23,7 +23,7 @@ export class RepositoryActivityReader {
         const rows = await this.database
             .select({
                 id: changeSetTable.id,
-                createdAt: changeSetTable.createdAt,
+                occurredAt: changeSetTable.occurredAt,
                 filenames: sql<string[]>`coalesce((
                     select jsonb_agg(change_item.value ->> 'filename')
                     from jsonb_array_elements(${changeSetTable.changes}) as change_item(value)
@@ -48,10 +48,10 @@ export class RepositoryActivityReader {
             .from(changeSetTable)
             .where(and(
                 eq(changeSetTable.repositoryId, repositoryId),
-                gte(changeSetTable.createdAt, bounds.fromInclusive),
-                lt(changeSetTable.createdAt, bounds.toExclusive),
+                gte(changeSetTable.occurredAt, bounds.fromInclusive),
+                lt(changeSetTable.occurredAt, bounds.toExclusive),
             ))
-            .orderBy(desc(changeSetTable.createdAt), desc(changeSetTable.id))
+            .orderBy(desc(changeSetTable.occurredAt), desc(changeSetTable.id))
             .limit(MAX_ACTIVITY_MOMENTS + 1);
 
         return rows.map(row => ({
@@ -72,14 +72,14 @@ export class RepositoryActivityReader {
                 id: repository.id,
                 moments: sql<number>`count(${changeSetTable.id})::int`,
                 commits: sql<number>`coalesce(sum(jsonb_array_length(${changeSetTable.commits})), 0)::int`,
-                lastActivityAt: sql<Date | null>`max(${changeSetTable.createdAt})`.mapWith(changeSetTable.createdAt),
+                lastActivityAt: sql<Date | null>`max(${changeSetTable.occurredAt})`.mapWith(changeSetTable.occurredAt),
             })
             .from(user_repository)
             .innerJoin(repository, eq(repository.id, user_repository.repositoryId))
             .leftJoin(changeSetTable, and(
                 eq(changeSetTable.repositoryId, repository.id),
-                gte(changeSetTable.createdAt, bounds.fromInclusive),
-                lt(changeSetTable.createdAt, bounds.toExclusive),
+                gte(changeSetTable.occurredAt, bounds.fromInclusive),
+                lt(changeSetTable.occurredAt, bounds.toExclusive),
             ))
             .where(eq(user_repository.userId, userId))
             .groupBy(repository.id, repository.owner, repository.name)

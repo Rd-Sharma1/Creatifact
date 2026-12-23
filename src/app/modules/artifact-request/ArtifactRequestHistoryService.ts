@@ -110,7 +110,7 @@ export async function listArtifactRequestHistory(
             .from(artifactRequestChangeSetTable)
             .innerJoin(changeSetTable, eq(changeSetTable.id, artifactRequestChangeSetTable.changeSetId))
             .where(and(inArray(artifactRequestChangeSetTable.artifactRequestId, ids), eq(artifactRequestChangeSetTable.role, "TARGET")))
-            .orderBy(artifactRequestChangeSetTable.artifactRequestId, desc(changeSetTable.createdAt), desc(changeSetTable.id)),
+            .orderBy(artifactRequestChangeSetTable.artifactRequestId, desc(changeSetTable.occurredAt), desc(changeSetTable.id)),
     ]);
 
     const typesFor = (list: Array<{ artifactRequestId: string; type: ArtifactType }>, id: string) =>

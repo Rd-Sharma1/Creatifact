@@ -12,6 +12,7 @@ import {
     user,
     user_repository,
 } from "../../../db/schema.js";
+import { requestHistoryImport, type ConnectedRepository } from "../repository/history/requestHistoryImport.js";
 
 const GITHUB_API = "https://api.github.com";
 const SESSION_COOKIE = "creatifact_session";
@@ -35,6 +36,7 @@ const githubRepositoriesSchema = z.object({
         id: githubIdSchema,
         name: z.string().min(1).max(100),
         owner: z.object({ login: z.string().min(1).max(100) }),
+        pushed_at: z.string().nullable().optional(),
     })),
 });
 
@@ -240,7 +242,7 @@ export async function syncVerifiedInstallation(userId: string, accessToken: stri
     if (!verified) throw new AuthorizationError("The installation is not available to this GitHub user");
     const repositories = await listInstallationRepositories(accessToken, installationId);
 
-    await db.transaction(async tx => {
+    const newlyConnected = await db.transaction(async tx => {
         const [existing] = await tx.select().from(githubInstallationTable)
             .where(eq(githubInstallationTable.githubInstallationId, BigInt(installationId))).for("update");
         if (existing?.userId && existing.userId !== userId) throw new ConflictError("This installation is already linked to another Creatifact user");
@@ -262,11 +264,13 @@ export async function syncVerifiedInstallation(userId: string, accessToken: stri
         await tx.delete(githubInstallationRepositoryTable).where(eq(githubInstallationRepositoryTable.installationId, resolvedInstallation.id));
 
         const repositoryIds: string[] = [];
+        const connected: ConnectedRepository[] = [];
         for (const item of repositories) {
             const [repo] = await tx.insert(repository).values({ githubRepoId: BigInt(item.id), owner: item.owner.login, name: item.name })
                 .onConflictDoUpdate({ target: repository.githubRepoId, set: { owner: item.owner.login, name: item.name } }).returning({ id: repository.id });
             if (!repo) throw new Error("Could not persist an authorized repository");
             repositoryIds.push(repo.id);
+            connected.push({ repositoryId: repo.id, githubRepoId: item.id, pushedAt: item.pushed_at ?? null });
         }
         if (repositoryIds.length > 0) {
             await tx.insert(githubInstallationRepositoryTable).values(repositoryIds.map(repositoryId => ({
@@ -290,7 +294,12 @@ export async function syncVerifiedInstallation(userId: string, accessToken: stri
                 eq(user_repository.userId, userId), eq(user_repository.repositoryId, old.repositoryId),
             ));
         }
+
+        // Every sign-in syncs, so only what this sync connected counts. An installation nobody owned yet is all new.
+        const known = new Set(existing?.userId ? oldLinks.map(link => link.repositoryId) : []);
+        return connected.filter(item => !known.has(item.repositoryId));
     });
+    await requestHistoryImport(installationId, newlyConnected);
 }
 
 async function syncInstallationsAvailableToUser(userId: string, accessToken: string): Promise<number> {
@@ -315,6 +324,7 @@ export async function handleInstallationWebhook(input:
     | { action: "suspended" | "unsuspended" | "permission_updated"; installationId: number }
     | { action: "repositories_added" | "repositories_removed"; installationId: number; repositories: Array<{ id: number; name?: string; owner?: { login: string } }> },
 ): Promise<void> {
+    const newlyConnected: ConnectedRepository[] = [];
     await db.transaction(async tx => {
         if (input.action === "created") {
             if (input.installation.app_id !== Number(requiredEnv("GITHUB_APP_ID"))) return;
@@ -396,8 +406,10 @@ export async function handleInstallationWebhook(input:
                     .onConflictDoUpdate({ target: repository.githubRepoId, set: { owner: item.owner.login, name: item.name } })
                     .returning({ id: repository.id });
                 if (!repo) continue;
-                await tx.insert(githubInstallationRepositoryTable).values({ installationId: installation.id, repositoryId: repo.id }).onConflictDoNothing();
+                const [linked] = await tx.insert(githubInstallationRepositoryTable).values({ installationId: installation.id, repositoryId: repo.id })
+                    .onConflictDoNothing().returning({ repositoryId: githubInstallationRepositoryTable.repositoryId });
                 if (installation.userId && !installation.suspendedAt) {
+                    if (linked) newlyConnected.push({ repositoryId: repo.id, githubRepoId: item.id });
                     await tx.insert(user_repository).values({ userId: installation.userId, repositoryId: repo.id }).onConflictDoNothing();
                 }
             }
@@ -430,6 +442,7 @@ export async function handleInstallationWebhook(input:
             }
         }
     });
+    if (input.action === "repositories_added") await requestHistoryImport(input.installationId, newlyConnected);
 }
 
 export async function completeGithubCallback(input: { code: string; state: string; cookieState?: string; installationId?: number; currentUserId?: string }) {

@@ -73,11 +73,11 @@ export class OpenRouterCandidateGenerator {
                 scope: context.artifactRequest.scope,
                 targetChangeSets: context.changeSets.filter(item => item.role === "TARGET").map(item => ({
                     id: item.changeSet.id,
-                    createdAt: item.changeSet.createdAt.toISOString(),
+                    createdAt: item.changeSet.occurredAt.toISOString(),
                 })),
                 supportingChangeSets: context.changeSets.filter(item => item.role === "SUPPORTING").map(item => ({
                     id: item.changeSet.id,
-                    createdAt: item.changeSet.createdAt.toISOString(),
+                    createdAt: item.changeSet.occurredAt.toISOString(),
                 })),
                 evidence,
             }),

@@ -21,7 +21,7 @@ const changeSet: ChangeSet = {
     basehead: "base-sha...head-sha",
     commits: [],
     changes: [],
-    createdAt: new Date("2026-10-06T12:00:00Z"),
+    occurredAt: new Date("2026-10-06T12:00:00Z"), createdAt: new Date("2026-10-06T12:00:00Z"),
 };
 
 const context: ArtifactGenerationContext = {

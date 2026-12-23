@@ -63,6 +63,7 @@ describe("isolated PostgreSQL integration", () => {
             basehead: `synthetic-${randomUUID()}`,
             commits: [],
             changes: [],
+            occurredAt: new Date("2026-12-01T10:00:00Z"),
         };
 
         const first = await persistChangeSet(changeSet, database);
