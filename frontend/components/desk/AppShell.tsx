@@ -43,15 +43,17 @@ type AppShellProps = {
     currentRequestId?: string;
     /** Where it stands, so the sidebar reloads when a draft finishes or stops being retried, instead of showing old news. */
     currentRequestStatus?: RequestPhase;
+    /** Change it to reload the sidebar's counts and Recent. */
+    refreshKey?: string | number;
     children: ReactNode;
 };
 
-export function AppShell({ user, repositories, current, selectedRepositoryId, onSelectRepository, crumbs, end, currentRequestId, currentRequestStatus, children }: AppShellProps) {
+export function AppShell({ user, repositories, current, selectedRepositoryId, onSelectRepository, crumbs, end, currentRequestId, currentRequestStatus, refreshKey, children }: AppShellProps) {
     const router = useRouter();
     const [signingOut, setSigningOut] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const groups = groupByOwner(repositories);
-    const { counts, recent } = useSidebarData(`${currentRequestId ?? ""}:${currentRequestStatus ?? ""}`);
+    const { counts, recent } = useSidebarData(`${currentRequestId ?? ""}:${currentRequestStatus ?? ""}:${refreshKey ?? ""}`);
     const [now] = useState(() => new Date());
     // On narrow screens the sidebar is a popover under the bar, opened by the repository's name.
     const side = useRef<HTMLElement>(null);
